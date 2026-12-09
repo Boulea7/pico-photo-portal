@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ ! -x "$directory/.venv/bin/python" ]; then
+    echo 'Run depth_scene/setup once to install the local depth model and runtime.' >&2
+    exit 2
+fi
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+exec "$directory/.venv/bin/python" "$directory/generate.py" "$@"

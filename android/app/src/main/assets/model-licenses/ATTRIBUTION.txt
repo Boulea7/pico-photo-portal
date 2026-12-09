@@ -1,0 +1,26 @@
+MiDaS v2.1 small, FP16 LiteRT conversion
+
+Original model and weights: Intel ISL, MIT.
+Original work by René Ranftl and collaborators, Towards Robust Monocular Depth
+Estimation: Mixing Datasets for Zero-shot Cross-dataset Transfer.
+https://github.com/isl-org/MiDaS
+https://github.com/isl-org/MiDaS/blob/454597711a62eabcbf7d1e89f3fb9f569051ac9b/LICENSE
+The full notice accompanies this file in MiDaS-MIT.txt.
+
+Backbone: EfficientNet-Lite3, Apache License 2.0.
+https://github.com/tensorflow/tpu/tree/7d2527a3ec055d39692279cf341dda07395b910d/models/official/efficientnet/lite
+The full license is in EfficientNet-Apache-2.0.txt.
+
+LiteRT FP16, channel-last conversion distributed by litert-community, MIT.
+This app packages the published conversion unchanged.
+https://huggingface.co/litert-community/MiDaS-small/blob/60029dd423757afaed8f7a38fb4042b105ca1f6e/README.md
+File: midas_small_256_fp16.tflite
+SHA-256: bec9bce704789e504ec306196fcb0aabe90fd25c2b9d7db382339741950890ca
+
+Android inference uses the CPU interpreter in Google LiteRT 1.4.2, Apache-2.0.
+LiteRT-NOTICES.txt reproduces the notices included in its Maven packages.
+https://github.com/google-ai-edge/LiteRT
+
+The build-time model preparation script is adapted from OpenStereo XR,
+Copyright (c) 2026 Boulea7, MIT. See OpenStereo-MIT.txt.
+https://github.com/Boulea7/openstereo-xr/blob/de8566960ac5a6eb7a2af46a4a110dd088ce2fa2/tools/prepare_model.py

@@ -1,0 +1,13 @@
+{
+  "name": "pico-photo-portal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pick up a phone photo and place its 3D scene in your room.",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node --test server/relay.test.mjs",
+    "check:samples": "python3 tests/check_release.py"
+  }
+}

@@ -1,0 +1,57 @@
+#!/usr/bin/env -S uv run --no-project --python 3.13 --script
+"""Install the pinned research software in a private cache, without model weights."""
+
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+
+REVISION = "aed6527499ef91cba3b54c18d49a870f25947190"
+SOURCE_URL = f"https://codeload.github.com/apple-aiml-research/ml-sharp/tar.gz/{REVISION}"
+SOURCE_SHA256 = "d6bdb0fdc9a6de3d37a6f972253bb5be5e2cba034dca3cc1e1208edb106a2cbb"
+
+
+def main():
+    os.umask(0o077)
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    runtime = Path(os.environ.get("PICO_SHARP_HOME", cache / "pico-photo-portal/sharp")).resolve()
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    uv = shutil.which("uv")
+    if not uv:
+        raise SystemExit("Install uv to create the isolated Python 3.13 research runtime.")
+
+    with (runtime / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        source = runtime / f"upstream-{REVISION}"
+        if not source.is_dir():
+            with tempfile.TemporaryDirectory(dir=runtime) as work:
+                archive = Path(work) / "source.tar.gz"
+                with urllib.request.urlopen(SOURCE_URL, timeout=120) as response, archive.open("wb") as out:
+                    shutil.copyfileobj(response, out)
+                with archive.open("rb") as src:
+                    if hashlib.file_digest(src, "sha256").hexdigest() != SOURCE_SHA256:
+                        raise SystemExit("SHARP source checksum mismatch.")
+                with tarfile.open(archive, "r:gz") as tar:
+                    tar.extractall(work, filter="data")
+                (Path(work) / f"ml-sharp-{REVISION}").rename(source)
+
+        python = runtime / "venv/bin/python"
+        if not python.exists():
+            subprocess.run([uv, "venv", "--python", "3.13", str(runtime / "venv")], check=True)
+        subprocess.run([uv, "pip", "install", "--python", str(python), "-r", "requirements.txt"],
+                       cwd=source, check=True)
+        env = dict(os.environ, HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
+                   MPLCONFIGDIR=str(runtime / "matplotlib"))
+        subprocess.run([str(python), "-I", "-c", "from sharp.cli.predict import predict_image"],
+                       env=env, check=True)
+    print("SHARP research runtime ready. Supply your own research checkpoint to generate.")
+
+
+if __name__ == "__main__":
+    main()

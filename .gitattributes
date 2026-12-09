@@ -1,0 +1,6 @@
+*.splat binary
+*.jpg binary
+*.webp binary
+*.m4a binary
+*.jar binary
+*.bat text eol=crlf

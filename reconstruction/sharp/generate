@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 077
+adapter_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+runtime=${PICO_SHARP_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/pico-photo-portal/sharp}
+if [ ! -x "$runtime/venv/bin/python" ]; then
+    echo 'The optional SHARP research runtime is missing. Run reconstruction/sharp/setup.' >&2
+    exit 2
+fi
+export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 PYTHONDONTWRITEBYTECODE=1
+export MPLCONFIGDIR="$runtime/matplotlib"
+exec "$runtime/venv/bin/python" -IB "$adapter_dir/generate.py" "$@"

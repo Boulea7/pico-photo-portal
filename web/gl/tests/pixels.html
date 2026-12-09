@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Gaussian renderer pixel checks</title>
+<pre id="result">Checking pixels…</pre>
+<script type="module">
+  import {checkPixels} from './pixels.js';
+  const result = document.querySelector('#result');
+  try {
+    const report = await checkPixels();
+    result.textContent = JSON.stringify(report, null, 2);
+    result.dataset.passed = String(report.passed);
+  } catch (error) {
+    result.textContent = String(error.stack || error);
+    result.dataset.passed = 'false';
+  }
+</script>
+</html>

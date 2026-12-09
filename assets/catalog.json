@@ -1,0 +1,28 @@
+{
+  "photos": [
+    {
+      "id": "waterfall",
+      "title": "瀑布落日",
+      "url": "/assets/waterfall.jpg",
+      "sha256": "97282f57f95243d749327956aca16a04b69da938e296efab0b5d80bc312f7cac"
+    },
+    {
+      "id": "autumn",
+      "title": "秋日长椅",
+      "url": "/assets/autumn.jpg",
+      "sha256": "7f000bd6307e1527889c199f83d37363b416e254aee4e7d893ae40412f16704e"
+    },
+    {
+      "id": "snow",
+      "title": "雪夜街道",
+      "url": "/assets/snow.jpg",
+      "sha256": "583c6dee26b068d9b63f043c59fb4e14e3c5ad6bdd2a49274d672d63a60da198"
+    },
+    {
+      "id": "georgia",
+      "title": "格鲁吉亚山道",
+      "url": "/assets/georgia.jpg",
+      "sha256": "992292dd4eaeb30d8df65edb3ff1f0e4d72a4b91874179841fc63b93c4868e0a"
+    }
+  ]
+}

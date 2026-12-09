@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v uv >/dev/null 2>&1; then
+    if [ ! -x "$directory/.venv/bin/python" ]; then
+        uv venv --python 3.11 "$directory/.venv"
+    fi
+    uv pip install --python "$directory/.venv/bin/python" --torch-backend cpu -r "$directory/requirements.txt"
+else
+    python3 -c 'import sys; assert (3, 11) <= sys.version_info[:2] <= (3, 13), "Python 3.11–3.13 or uv is required"'
+    if [ ! -x "$directory/.venv/bin/python" ]; then
+        python3 -m venv "$directory/.venv"
+    fi
+    if [ "$(uname -s)" = Linux ]; then
+        "$directory/.venv/bin/python" -m pip install 'torch==2.9.1' --index-url https://download.pytorch.org/whl/cpu
+    fi
+    "$directory/.venv/bin/python" -m pip install -r "$directory/requirements.txt"
+fi
+exec "$directory/.venv/bin/python" "$directory/model_files.py" "$@"

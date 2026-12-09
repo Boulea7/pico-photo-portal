@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="referrer" content="no-referrer">
+  <title>空间照片 · 手机相册</title>
+  <link rel="stylesheet" href="./phone.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main id="viewer" aria-label="照片查看器">
+    <div id="stage">
+      <button id="photo-surface" type="button" aria-label="照片，轻点显示操作" hidden>
+        <img id="photo" alt="" draggable="false">
+      </button>
+      <div id="blank" hidden>打开相册，选一张照片</div>
+    </div>
+    <div id="lift-copy" aria-hidden="true" hidden>
+      <img alt="" draggable="false">
+      <canvas></canvas>
+    </div>
+    <header class="top controls">
+      <button id="open-album" class="glass" type="button">
+        <span class="grid-icon" aria-hidden="true"></span>相册
+      </button>
+      <button id="open-pair" class="glass status" type="button">
+        <span class="status-dot" aria-hidden="true"></span><span id="connection-label">连接空间</span>
+      </button>
+    </header>
+    <footer class="bottom controls">
+      <p id="hint"></p>
+      <div class="actions">
+        <button id="send" type="button" class="primary-action" hidden>投送到空间</button>
+        <button id="share" type="button" class="glass" hidden>系统分享</button>
+      </div>
+    </footer>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <p id="a11y-state" class="sr-only" aria-live="polite"></p>
+  </main>
+
+  <dialog id="album" class="album-sheet" aria-labelledby="album-heading">
+    <div class="sheet-content">
+      <div class="sheet-nav"><button type="button" data-close="album">完成</button></div>
+      <h1 id="album-heading">照片</h1>
+      <button id="choose-file" type="button" class="picker" aria-label="从系统相册选取">
+        <span class="picker-glyph" aria-hidden="true">＋</span>
+        <span>从系统相册选取</span><span class="chevron" aria-hidden="true">›</span>
+      </button>
+      <input id="file" type="file" accept="image/*,.heic,.heif" multiple hidden>
+      <p class="picker-note">连接空间后，当前显示的照片会同步到头显。</p>
+      <section id="personal-section" hidden>
+        <h2>已选照片</h2>
+        <div id="personal-grid" class="photo-grid"></div>
+      </section>
+      <section id="sample-section" hidden>
+        <h2>示例照片</h2>
+        <div id="sample-grid" class="photo-grid"></div>
+      </section>
+      <p id="album-error" class="form-message" role="status" hidden></p>
+    </div>
+  </dialog>
+
+  <dialog id="pair" class="pair-sheet" aria-labelledby="pair-heading">
+    <div class="sheet-content">
+      <div class="sheet-nav"><button type="button" data-close="pair">完成</button></div>
+      <h1 id="pair-heading">连接空间</h1>
+      <p id="pair-intro">用手机相机扫描空间端的二维码，或输入空间端显示的配对码。两台设备需连接同一局域网。</p>
+      <form id="pair-form">
+        <label for="pair-code">配对码</label>
+        <input id="pair-code" name="code" type="text" inputmode="text" autocapitalize="characters"
+          autocorrect="off" spellcheck="false" autocomplete="off" maxlength="10" placeholder="ABCD-EFGH" required>
+        <button id="connect" class="form-button" type="submit">连接</button>
+      </form>
+      <p id="pair-error" class="form-message" role="status" hidden></p>
+    </div>
+  </dialog>
+  <noscript>请开启 JavaScript 以使用手机相册和空间配对。</noscript>
+</body>
+</html>
