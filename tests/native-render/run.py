@@ -250,6 +250,7 @@ def grab_sequence(r, folder):
         mask = visible(image)
         ys, xs = np.nonzero(mask)
         stats = dict(offset_s=delta, colored_pixels=int(mask.sum()), center_xy_px=center(mask).tolist(),
+                     alpha_sum=int(image[:,:,3].sum()),
                      x_span_px=[int(xs.min()), int(xs.max())], y_span_px=[int(ys.min()), int(ys.max())])
         pull.append(stats)
     held = []
@@ -258,11 +259,20 @@ def grab_sequence(r, folder):
         image = r.eye()
         save_raw(folder, name, image)
         held.append(center(visible(image)))
+    # Return to exactly the +0.90 s pinch pose. Reading the raw framebuffer
+    # here also catches a remnant buried entirely inside the tracked finger.
+    r.optical(3.50, PICKUP, pinch=True, aim=True)
+    image = r.eye()
+    save_raw(folder, 'held-1.85', image)
+    ys, xs = np.nonzero(visible(image))
+    late_hold = dict(offset_s=1.85, width_px=int(np.ptp(xs))+1 if len(xs) else 0,
+                     height_px=int(np.ptp(ys))+1 if len(ys) else 0, alpha_sum=int(image[:,:,3].sum()))
+    r.optical(3.75, HELD_B, pinch=True)
     r.optical(RELEASE, HELD_B)
     placed = r.events()
     if not placed or placed[-1] != 'place,2,701' or set(placed[:-1]) != {'move,1,701'}:
         raise AssertionError(f'Open-hand release: {placed}')
-    return {'pickup': lift, 'release': placed, 'lift': pull,
+    return {'pickup': lift, 'release': placed, 'lift': pull, 'late_hold': late_hold,
             'held_centers_xy_px': [p.tolist() for p in held],
             'held_dx_px': float(held[1][0] - held[0][0])}
 
@@ -426,9 +436,13 @@ def measure(r, folder, control):
     peel = stats['lift']
     x = [stage['center_xy_px'][0] for stage in peel]
     extent = [stage['x_span_px'][1]-stage['x_span_px'][0] for stage in peel]
+    late_hold = stats['late_hold']
     expected_dx = FOCAL * (HELD_B[0]/-HELD_B[2] - HELD_A[0]/-HELD_A[2])
     checks = {
         'photo_peels_and_converges_at_pinch': x[0]+12 < x[1] < x[2]-15 and extent[1] > max(extent[0], extent[2])+12,
+        'sustained_pinch_leaves_a_faint_visible_remnant': (
+            0 < late_hold['width_px'] <= .35*(extent[-1]+1) and
+            0 < late_hold['alpha_sum'] < .15*peel[-1]['alpha_sum']),
         'hand_carried_seed': abs(stats['held_dx_px'] - expected_dx) < 5,
         'anchored_after_hand_move_and_head_return': stats['stationary_changed_pixels_after_hand_and_head_return'] == 0,
         'head_translation_changes_scene': stats['translated_changed_pixels'] > 1000,

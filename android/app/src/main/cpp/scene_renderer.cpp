@@ -372,7 +372,7 @@ struct SceneRenderer::Impl {
         return held+forward*.65f+Vec3{0,.10f,0};
     }
     void place() {
-        placedAt=now; placedStart=held; placedEnd=releaseTarget();
+        placedAt=now; placedStart=visiblePinchPoint(); placedEnd=releaseTarget();
         const Vec3 toEye=eye-placedEnd;
         placedBasis=billboard({toEye.x,0,toEye.z});
         phase=2; localHold=false;
@@ -515,13 +515,25 @@ struct SceneRenderer::Impl {
     }
     float reveal() const { return sat(float(now-placedAt)/1.80f); }
     float travel() const { return ease(float(now-placedAt)/.80f); }
+    float heldFade(double at) const {
+        // The complete photo reaches the pinch first. A sustained pinch then
+        // leaves a few pale grains at the fingertips until the hand actually opens.
+        return ease((float(at-liftAt)-.94f)/.62f);
+    }
     float heldDiameter(double at) const {
-        return .055f-.020f*ease((float(at-liftAt)-.58f)/.36f);
+        const float gathered=.055f-.020f*ease((float(at-liftAt)-.58f)/.36f);
+        return gathered+(.0048f-gathered)*heldFade(at);
+    }
+    Vec3 visiblePinchPoint() const {
+        // Tracking reports joint centers. Place the last tiny grains on the
+        // facing pad surface so they are not entirely buried inside the skin.
+        return held+unit(eye-held,headBasis.back)*(.011f*heldFade(now));
     }
     Vec3 scenePosition() const { return mix(placedStart,placedEnd,travel()); }
     float sceneWidth() const {
         const float maxWidth=1.30f*std::min(1.f,photoAspect()*1.2f);
-        return .055f+(maxWidth-.055f)*ease(float(now-placedAt)/.98f);
+        const float initial=.055f+(.0048f-.055f)*heldFade(placedAt);
+        return initial+(maxWidth-initial)*ease(float(now-placedAt)/.98f);
     }
     Mat4 cloudModel() const {
         const auto& c=*assets.cloud;
@@ -551,7 +563,8 @@ struct SceneRenderer::Impl {
         drawPhoto(vp,model(sourceBasis,source,{.082f,.163f,1}),2,1,1);
         drawPhoto(vp,model(sourceBasis,source+sourceBasis.back*.0012f,{sourceWidth,sourceHeight,1}),0,1,1);
     }
-    void drawSeed(const Mat4& vp,const float* projection,int width,int height,Vec3 at,float size,float alpha) const {
+    void drawSeed(const Mat4& vp,const float* projection,int width,int height,Vec3 at,float size,
+                  float alpha,float heldFadeAmount=0) const {
         if (alpha<.005f) return;
         glUseProgram(seed.id);
         const Mat4 m=model(headBasis,at,{size,size,size});
@@ -565,18 +578,31 @@ struct SceneRenderer::Impl {
         glUniform4f(seed.arcClip,
             vp[0]*arc.x+vp[4]*arc.y+vp[8]*arc.z,vp[1]*arc.x+vp[5]*arc.y+vp[9]*arc.z,
             vp[2]*arc.x+vp[6]*arc.y+vp[10]*arc.z,vp[3]*arc.x+vp[7]*arc.y+vp[11]*arc.z);
-        glUniformMatrix4fv(seed.projection,1,GL_FALSE,projection);
+        // The vertex program projects centers using MVP. Its separate projection
+        // uniform supplies the focal length used only for each grain's footprint.
+        Mat4 grainProjection;
+        std::copy_n(projection,16,grainProjection.begin());
+        grainProjection[5]*=1-.73f*heldFadeAmount;
+        matrix(seed.projection,grainProjection);
         glUniform2f(seed.viewport,float(width),float(height));
         glUniform4fv(seed.capture,1,capture.data());
         glUniform1i(seed.count,assets.cloud ? int(assets.cloud->gaussians.size()) : 0);
         glUniform1i(seed.havePhoto,assets.photo ? 1:0);
         glUniform1f(seed.time,float(std::fmod(now,1800.)));
-        glUniform1f(seed.alpha,alpha);
         bindTexture(GL_TEXTURE0,textures[PhotoTex]); bindTexture(GL_TEXTURE2,textures[CloudTex]);
         glBindVertexArray(emptyVao);
-        const int particles=(assets.photo || assets.cloud)
-            ? int(2304-548*ease((progress-.66f)/.34f)) : 72;
+        const float original=1-heldFadeAmount;
+        const int gathered=int(2304-548*ease((progress-.66f)/.34f));
+        const int particles=(assets.photo || assets.cloud) ? int(56+(gathered-56)*original*original) : 72;
+        const float opacity=alpha*(1-.76f*heldFadeAmount);
+        const float neutral=.67f*heldFadeAmount;
+        glUniform1f(seed.alpha,opacity*(1-neutral));
         glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,particles);
+        if (neutral>.002f) {
+            glUniform1i(seed.count,0); glUniform1i(seed.havePhoto,0);
+            glUniform1f(seed.alpha,opacity*neutral);
+            glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,particles);
+        }
     }
     void drawCloud(const float* view,const float* projection,int width,int height,float alpha) const {
         glUseProgram(splat.id); bindTexture(GL_TEXTURE2,textures[CloudTex]);
@@ -605,7 +631,7 @@ struct SceneRenderer::Impl {
         glDepthMask(GL_FALSE);
         if (phase==1) {
             const float t=ease(float(now-liftAt)/.20f);
-            drawSeed(vp,projection,w,h,held,heldDiameter(now),.62f+.38f*t);
+            drawSeed(vp,projection,w,h,visiblePinchPoint(),heldDiameter(now),.62f+.38f*t,heldFade(now));
         } else if (phase==2) {
             const float fade=assets.cloud ? ease(float(now-cloudAt)/.32f) : 0;
             if (assets.photo && fade<1) {
@@ -615,7 +641,8 @@ struct SceneRenderer::Impl {
             }
             if (assets.cloud) drawCloud(view,projection,w,h,fade);
             const float seedOpacity=1-ease(float(now-placedAt)/.48f);
-            drawSeed(vp,projection,w,h,scenePosition(),heldDiameter(placedAt)+.11f*travel(),seedOpacity);
+            drawSeed(vp,projection,w,h,scenePosition(),heldDiameter(placedAt)+.11f*travel(),
+                     seedOpacity,heldFade(placedAt));
         } else if (!assets.photo && !assets.cloud) {
             drawSeed(vp,projection,w,h,source+headBasis.up*.07f,.026f,.42f);
         }

@@ -2,6 +2,9 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const smooth = value => value * value * (3 - 2 * value);
 const duration = (start, length, now) => clamp((now - start) / length, 0, 1);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+const holdDelay = 900;
+const holdDuration = 1250;
+const holdCompression = age => reduced.matches ? Number(age >= holdDelay) : smooth(duration(holdDelay, holdDuration, age));
 
 export class SpatialScene {
   constructor({ element, canvas, poster, grab, onChange }) {
@@ -12,6 +15,7 @@ export class SpatialScene {
     this.x = this.y = this.targetX = this.targetY = .5;
     this.yaw = this.pitch = this.targetYaw = this.targetPitch = 0;
     this.distance = this.targetDistance = 1.35;
+    this.releasedCompression = 0;
     this.tourPan = 0;
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal };
@@ -144,8 +148,11 @@ export class SpatialScene {
     this.targetX = Number.isFinite(x) ? x : .5;
     this.targetY = Number.isFinite(y) ? y : .5;
     if (phase !== this.phase) {
+      const now = performance.now();
+      this.releasedCompression = this.phase === 'lifted' && phase === 'placed' && !immediate
+        ? holdCompression(now - this.changed) : 0;
       this.phase = phase;
-      this.changed = performance.now() - (immediate ? 1800 : 0);
+      this.changed = now - (immediate ? 1800 : 0);
       this.restoredPlacement = immediate && phase === 'placed';
       this.stopTour();
       this.delayedReveal = null;
@@ -211,20 +218,38 @@ export class SpatialScene {
     let scale = .35;
     let gather = 0;
     let reveal = 1;
+    let compression = 0;
     let animating = false;
     if (this.phase === 'lifted') {
+      const age = now - this.changed;
       const t = reduced.matches ? 1 : duration(this.changed, 700, now);
       gather = smooth(t);
       scale = .35 + .56 * smooth(t);
-      animating = t < 1;
+      compression = holdCompression(age);
+      animating = age < holdDelay + (reduced.matches ? 0 : holdDuration);
     } else if (this.phase === 'placed') {
       const t = reduced.matches ? 1 : duration(this.changed, 1680, now);
       gather = 1 - smooth(Math.min(1, t * 3.7));
       reveal = t;
       if (this.delayedReveal && !reduced.matches) reveal = Math.min(reveal, duration(this.delayedReveal, 1580, now));
+      if (this.releasedCompression && !reduced.matches) {
+        // Carry the visible fingertip particle into the first instants of the depth reveal.
+        compression = this.releasedCompression * (1 - smooth(duration(this.changed, 330, now)));
+        const fingertip = this.releasedCompression * (1 - smooth(duration(this.changed, 125, now)));
+        reveal = Math.max(reveal, fingertip);
+      }
       scale = .91 + .13 * smooth(t);
       animating = t < 1 || reveal < 1;
     }
+    if (compression > 0) {
+      const camera = this.metadata?.camera;
+      const aspect = camera?.width / camera?.height || this.poster.naturalWidth / this.poster.naturalHeight || 1;
+      const fittedWidth = Math.min(this.element.clientWidth, this.element.clientHeight * aspect);
+      // The gathered sphere is 0.15 of the capture width, fitted at 0.92 by the orbit camera.
+      const pinpointScale = Math.min(.91, 9 / Math.max(1, fittedWidth * .15 * .92));
+      scale *= 1 + (pinpointScale / .91 - 1) * compression;
+    }
+    this.element.style.opacity = compression ? (1 - .62 * compression).toFixed(3) : '';
     const dx = (this.x - .5) * innerWidth * .54;
     const dy = (this.y - .5) * innerHeight * .55;
     this.element.style.transform = `translate(-50%, -50%) translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${scale.toFixed(4)})`;
