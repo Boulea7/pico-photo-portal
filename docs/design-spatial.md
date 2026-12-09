@@ -8,6 +8,8 @@ PICO 的官方示例展示了共享空间的默认窗口配置，SDK 提供 `Spa
 
 首页标题右侧是「图库」和「更多」，下方横贯整行的是「拾取眼前照片」。默认宽度下，左侧「从手机发送原图」提供「连接手机」，发现设备后可在「选择手机」下直接点名称。右侧显示当前照片缩略图。收到手机照片后，左侧的「对齐并拾取」进入标定。窗口变窄时，手机投送区排在前面，已收缩略图和操作显示在同一列。[首页布局](../android/app/src/main/kotlin/io/github/boulea7/photoportal/PhotoLibraryPanel.kt) · [设备列表与收件操作](../android/app/src/main/kotlin/io/github/boulea7/photoportal/PhoneConnectionPanel.kt)
 
+点「拾取眼前照片」后，有 OpenXR 相机接口的设备在沉浸空间显示「屏幕取景」。接口缺失时，应用回到共享空间的「窗口取景」，由用户点「两秒后取景」、检查裁片并确认。[两种取景的操作与权限](demo.md#拾取眼前照片)
+
 | 部位 | PICO 提供 | 拾景负责 |
 | --- | --- | --- |
 | 照片库窗口 | PICO OS 在共享空间打开可移动的平面窗口并绘制底层材质。 | `MainActivity` 的清单指定默认窗口 660 × 468 dp、`style=1` 和 `materialbackground=1`。应用负责浅色衬底、照片、文字和选中标记。进入沉浸空间时另开 `PortalXrActivity`。[拾景清单](../android/app/src/main/AndroidManifest.xml) · [默认窗口 API](https://developer.picoxr.com/spatial-api/6.3.4/spatialui/foundation/com.pico.spatial.ui.foundation.dsl/-default-window-container.html) |

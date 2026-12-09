@@ -23,6 +23,7 @@ public final class MainActivity extends ComponentActivity {
         } else {
             library = PhotoLibraryHost.preview(this, state);
         }
+        if (state == null) library.launcherRecall(getIntent());
         if (hasWindowFocus()) library.panelVisible();
     }
 
@@ -31,7 +32,10 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (!PhoneSenderActivity.forwardIfPhone(this, intent) && library != null) library.acceptImage(intent);
+        if (!PhoneSenderActivity.forwardIfPhone(this, intent) && library != null) {
+            library.launcherRecall(intent);
+            library.acceptImage(intent);
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -42,5 +46,9 @@ public final class MainActivity extends ComponentActivity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (library != null) library.permissionsResult(code);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (library == null || !library.spaceResult(requestCode, data)) super.onActivityResult(requestCode, resultCode, data);
     }
 }

@@ -55,7 +55,7 @@ python3 tests/check_release.py --apk android/app/build/outputs/apk/debug/app-deb
 
 | 改动范围 | 如何复测 |
 | --- | --- |
-| 屏幕四角检测与光学裁片 | 用下方命令运行合成图回归。再在头显从普通相册拾取一处放大的局部，核对取景和确认裁片，记录系统是否实际提供图像与内参。[测试夹具](tests/screen-photo/verify.cpp) · [戴机验证](docs/verification.md#从实体屏幕拾取眼前照片) |
+| 屏幕四角检测与光学裁片 | 先运行下方合成图回归，再打开实体相册中的一张照片。在沉浸空间记录捏合后系统是否返回图像与内参。在共享空间记录倒计时后的单帧预览、四角校正及确认后的本机重建。注明此次实际经过的路线和裁片范围。[测试夹具](tests/screen-photo/verify.cpp) · [戴机验证](docs/verification.md#从实体屏幕拾取眼前照片) |
 | 系统投送给 Mac 后转交头显 | 在 macOS 运行 `node --test macos/send-selected-photo.test.mjs`，覆盖单文件、拒绝、读回与回执。实体手机到 Mac 的隔空投送或兼容 Quick Share 需实际操作后分别记录。[系统照片投送步骤](docs/demo.md#从手机系统投送给-mac) |
 | Android 手机的发现、选图或系统分享 | 在普通 Android 上分别经「选择照片」和系统相册的分享菜单送入一张单图。让接收端点手机名，在手机同意后核对接收图片。再试拒绝、结束共享与再次邀请，记录两端和局域网条件。[Android 手机发送页](android/app/src/main/java/io/github/boulea7/photoportal/PhoneSenderActivity.java) |
 | iPhone 配对、照片处理、系统分享 | macOS 安装 Xcode 后运行 `./ios/check.sh`，用临时中继核对选图编码与投送。构建 App 和分享扩展、从系统「照片」操作的步骤见 [iPhone 工程](ios/README.md#验证)。 |

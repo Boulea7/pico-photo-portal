@@ -14,7 +14,8 @@
 
 1. 把「窗口取景」移到实体屏幕旁边，点「两秒后取景」。看到倒计时提示后转头正对照片，尽量让它居中。应用请求一帧，在窗口预览中央 **768 × 768 像素**。
 2. 想排除屏幕边框或周围房间，点「调整照片四角」，在**冻结的预览图上**依次点左上、右上、右下、左下。先看校正后的画面，需要时可点「重新取景」。
-3. 点「使用此照片并进入空间」才会在头显保存当前预览、开始本机重建并进入对齐。服务无法取图时可重试或点「从手机选图」。[窗口取景操作](../android/app/src/main/kotlin/io/github/boulea7/photoportal/WindowPhotoPanel.kt) · [SpatialML 取样范围](../android/app/src/main/kotlin/io/github/boulea7/photoportal/SpatialWindowCamera.kt)
+3. 点「使用此照片并进入空间」才会在头显保存当前预览、开始本机重建。服务无法取图时可重试或点「从手机选图」。[窗口取景操作](../android/app/src/main/kotlin/io/github/boulea7/photoportal/WindowPhotoPanel.kt) · [SpatialML 取样范围](../android/app/src/main/kotlin/io/github/boulea7/photoportal/SpatialWindowCamera.kt)
+4. 进入空间后，按头显的三步提示，在**实体屏幕的照片区域**依次捏住左上、右上、右下，每次松开后再标下一角。这三个位置用来确定照片在房间里的位置。普通相册只需保持照片静止，顺序看头显提示。显示器上可把照片缩到约 18 厘米宽或高，当前对齐支持每条边 1.8–23 厘米。[三点对齐的尺寸与动作](../android/app/src/main/cpp/phone_alignment.cpp)
 
 两种取景都只能保留相机看得见的画面，反光、遮住的边缘和屏幕分辨率会影响结果。要保留完整构图，可从下方的手机选图入口发送文件。
 

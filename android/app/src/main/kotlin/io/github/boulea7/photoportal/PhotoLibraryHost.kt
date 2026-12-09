@@ -60,8 +60,9 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     var connectionParent by mutableStateOf(if (restore?.getBoolean("fromPhones") == true) LibraryPage.Phones else LibraryPage.More)
         private set
     var phoneHelp by mutableStateOf(false)
-    var entering by mutableStateOf(restore?.getBoolean("entering") ?: false)
-        private set
+    val entering get() = LibraryXrWindow.occupied
+    private var xrRequest = restore?.getInt("xrRequest") ?: 0
+    private var legacyXrResult = restore?.getBoolean("entering") == true && !restore.containsKey("xrRequest")
     private var opticalPickup = restore?.getBoolean("opticalPickup") ?: false
     private var useWindowCapture = restore?.getBoolean("useWindowCapture") ?: false
     private var pendingCameraPickup = restore?.getBoolean("pendingCameraPickup") ?: false
@@ -76,15 +77,24 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     var state by mutableStateOf(snapshot())
         private set
 
-    private val returnFromSpace = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        entering = false
-        val detail = result.data?.getStringExtra("xrError")
+    fun spaceResult(request: Int, data: Intent?): Boolean {
+        if (!LibraryXrWindow.ownsCode(request)) return false
+        val completed = LibraryXrWindow.returned(request)
+        if (request != xrRequest) return true
+        xrRequest = 0
+        if (!completed) { opticalPickup = false; return true }
+        finishSpace(data)
+        return true
+    }
+
+    private fun finishSpace(data: Intent?) {
+        val detail = data?.getStringExtra("xrError")
         if (detail != null) {
-            if (opticalPickup && result.data?.getBooleanExtra("spatialMlFallback", false) == true &&
+            if (opticalPickup && data.getBooleanExtra("spatialMlFallback", false) &&
                 app.spatialWindowReady && permissions.cameraGranted()) {
                 useWindowCapture = true
                 show(LibraryPage.WindowCapture)
-            } else if (opticalPickup || result.data?.getBooleanExtra("opticalCapture", false) == true) {
+            } else if (opticalPickup || data.getBooleanExtra("opticalCapture", false)) {
                 opticalFallback(detail)
             } else {
                 error = "空间暂时无法打开。" + detail
@@ -92,6 +102,16 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         }
         opticalPickup = false
         refresh()
+    }
+
+    init {
+        // Keep the previous ActivityResultRegistry slot for upgrades with an XR result or picker in flight.
+        activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (legacyXrResult && !entering && xrRequest == 0) {
+                legacyXrResult = false
+                finishSpace(result.data)
+            }
+        }
     }
     private val documents = activity.registerForActivityResult(ActivityResultContracts.OpenDocument(), ::importPicked)
     private val photos = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia(), ::importPicked)
@@ -107,12 +127,13 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     }
 
     init {
+        LibraryXrWindow.install(app)
         activity.lifecycle.addObserver(this)
         activity.onBackPressedDispatcher.addCallback(activity, back)
         activity.savedStateRegistry.registerSavedStateProvider("photo-library") {
             Bundle().apply {
                 putString("page", page.name)
-                putBoolean("entering", entering)
+                putInt("xrRequest", xrRequest)
                 putBoolean("opticalPickup", opticalPickup)
                 putBoolean("useWindowCapture", useWindowCapture)
                 putBoolean("pendingCameraPickup", pendingCameraPickup)
@@ -167,6 +188,16 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
 
     fun acceptImage(intent: Intent?) {
         sharedImage(intent)?.let(::importShare)
+    }
+
+    fun launcherRecall(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return
+        if (LibraryXrWindow.recall(activity)) {
+            legacyXrResult = false
+            xrRequest = 0
+            opticalPickup = false
+            show(LibraryPage.Home)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -286,16 +317,21 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         error = reason + "也可从手机选图发送。"
     }
 
+    @Suppress("DEPRECATION")
     private fun launchSpace(align: Boolean, optical: Boolean) {
-        entering = true
+        val request = LibraryXrWindow.begin(xrRequest)
+        if (request == 0) return
+        legacyXrResult = false
+        xrRequest = request
         opticalPickup = optical
         show(LibraryPage.Home)
-        val intent = Intent(activity, PortalXrActivity::class.java).putExtra("align", align)
+        val intent = Intent(activity, PortalXrActivity::class.java).putExtra("align", align).putExtra(LibraryXrWindow.EXTRA, request)
         if (optical) intent.putExtra("opticalCapture", true)
         try {
-            returnFromSpace.launch(intent)
+            activity.startActivityForResult(intent, request)
         } catch (_: ActivityNotFoundException) {
-            entering = false
+            LibraryXrWindow.returned(request)
+            xrRequest = 0
             opticalPickup = false
             if (optical) opticalFallback("未找到空间查看器。") else error = "未找到空间查看器。"
         }

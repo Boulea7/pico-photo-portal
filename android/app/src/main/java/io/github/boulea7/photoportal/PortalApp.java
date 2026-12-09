@@ -111,6 +111,7 @@ public final class PortalApp extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        LibraryXrWindow.install(this);
         preferences = getSharedPreferences("portal", MODE_PRIVATE);
         // A killed XR activity may have left its temporary crop behind.
         files.execute(() -> prune(new File(getCacheDir(), "optical-captures"), "", 0));
