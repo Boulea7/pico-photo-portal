@@ -21,6 +21,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -36,7 +37,6 @@ import com.google.zxing.common.BitMatrix;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Collections;
 import java.util.Set;
@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
     private PortalApp app;
     private final PortalApp.Listener changes = this::refresh;
     private final ExecutorService images = Executors.newSingleThreadExecutor();
-    private final Set<String> discovered = new LinkedHashSet<>();
+    private ArrayAdapter<String> relayOptions;
     private RelayDiscovery discovery;
     private TextView title, mode, sceneStatus, connectionStatus, endpoint, pairCode;
     private CheckBox roomDepth;
@@ -69,9 +69,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         app = (PortalApp) getApplication();
-        discovery = new RelayDiscovery(this, value -> runOnUiThread(() -> {
-            if (!app.direct || app.session == null || !value.equals(app.session.origin)) discovered.add(value);
-        }));
+        discovery = new RelayDiscovery(this, () -> runOnUiThread(this::refreshRelayOptions));
         build();
         acceptShare(getIntent());
     }
@@ -79,7 +77,6 @@ public final class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         app.attach(changes);
-        discovered.clear();
         discovery.start();
     }
 
@@ -449,14 +446,33 @@ public final class MainActivity extends Activity {
     }
 
     private void selectRelay() {
-        if (discovered.isEmpty()) { manualRelay(); return; }
-        List<String> choices = new ArrayList<>(discovered);
-        choices.add("输入其他地址");
-        new AlertDialog.Builder(this).setTitle("局域网中的中继")
-                .setItems(choices.toArray(new String[0]), (dialog, index) -> {
-                    if (index == choices.size() - 1) manualRelay();
-                    else app.connect(choices.get(index), false);
-                }).setNegativeButton("取消", null).show();
+        if (nearbyRelays().isEmpty()) { manualRelay(); return; }
+        ArrayAdapter<String> choices = new ArrayAdapter<>(this, android.R.layout.select_dialog_item);
+        relayOptions = choices;
+        refreshRelayOptions();
+        AlertDialog picker = new AlertDialog.Builder(this).setTitle("局域网中的中继")
+                .setAdapter(choices, (dialog, index) -> {
+                    String address = choices.getItem(index);
+                    if ("输入其他地址".equals(address)) manualRelay();
+                    else if (address != null && nearbyRelays().contains(address)) app.connect(address, false);
+                }).setNegativeButton("取消", null).create();
+        picker.setOnDismissListener(d -> { if (relayOptions == choices) relayOptions = null; });
+        picker.show();
+    }
+
+    private Set<String> nearbyRelays() {
+        Set<String> result = discovery.addresses();
+        if (app.direct && app.session != null) result.remove(app.session.origin);
+        return result;
+    }
+
+    private void refreshRelayOptions() {
+        if (relayOptions == null) return;
+        relayOptions.setNotifyOnChange(false);
+        relayOptions.clear();
+        relayOptions.addAll(nearbyRelays());
+        relayOptions.add("输入其他地址");
+        relayOptions.notifyDataSetChanged();
     }
 
     private void manualRelay() {
