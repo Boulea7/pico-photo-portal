@@ -42,10 +42,15 @@ internal object LibraryXrWindow : Application.ActivityLifecycleCallbacks {
 
     fun ownsCode(code: Int) = code in FIRST..LAST
 
+    fun awaitingLaunch(code: Int) = occupied && current == code && child == null
+
     fun returned(code: Int): Boolean {
-        if (code == current && child == null) {
-            current = 0
-            occupied = false
+        if (code == current && (child == null || child?.isFinishing == true)) {
+            if (child == null) {
+                current = 0
+                occupied = false
+            }
+            PhotoLibraryWindow.hideForXr(false)
         }
         return !recalled.contains(code)
     }
@@ -61,12 +66,15 @@ internal object LibraryXrWindow : Application.ActivityLifecycleCallbacks {
         val existing = child
         if (existing != null) existing.finish()
         else { current = 0; occupied = false }
+        PhotoLibraryWindow.hideForXr(false)
         return true
     }
 
     override fun onActivityCreated(activity: Activity, state: Bundle?) {
-        if (activity !is PortalXrActivity) return
-        val code = activity.intent.getIntExtra(EXTRA, 0)
+        if (activity is PortalXrActivity) attachNativeWindow(activity, activity.intent.getIntExtra(EXTRA, 0))
+    }
+
+    fun attachNativeWindow(activity: Activity, code: Int) {
         if (recalled.contains(code) || child != null || current != 0 && current != code) {
             activity.finish()
             return
@@ -74,18 +82,29 @@ internal object LibraryXrWindow : Application.ActivityLifecycleCallbacks {
         child = activity
         current = code
         occupied = true
+        PhotoLibraryWindow.hideForXr(true)
     }
 
     override fun onActivityPostDestroyed(activity: Activity) {
         if (child !== activity) return
         child = null
-        if (!activity.isChangingConfigurations) { current = 0; occupied = false }
+        if (!activity.isChangingConfigurations) {
+            current = 0
+            occupied = false
+            PhotoLibraryWindow.hideForXr(false)
+        }
     }
 
     override fun onActivityStarted(activity: Activity) {}
-    override fun onActivityResumed(activity: Activity) {}
-    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityResumed(activity: Activity) {
+        if (activity is MainActivity) PhotoLibraryWindow.retryMaterial(activity)
+    }
+    override fun onActivityPaused(activity: Activity) {
+        if (activity === child && activity.isFinishing) PhotoLibraryWindow.hideForXr(false)
+    }
     override fun onActivityStopped(activity: Activity) {}
     override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) {}
+    override fun onActivityDestroyed(activity: Activity) {
+        if (activity is MainActivity) PhotoLibraryWindow.detach(activity)
+    }
 }

@@ -83,8 +83,9 @@ import kotlinx.coroutines.withContext
 
 @Composable internal fun MenuRow(
     label: String, action: () -> Unit, icon: Glyph? = null, value: String = "", trailing: Glyph? = null, enabled: Boolean = true,
+    outline: Boolean = false,
 ) {
-    Target(action, Modifier.fillMaxWidth(), enabled = enabled) {
+    Target(action, Modifier.fillMaxWidth(), enabled = enabled, outline = outline) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (icon != null) Mark(icon)

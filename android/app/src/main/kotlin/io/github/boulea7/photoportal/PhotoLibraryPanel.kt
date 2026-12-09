@@ -91,7 +91,7 @@ import java.io.IOException
                                 Mark(Glyph.Capture, 27)
                                 Column(Modifier.weight(1f)) {
                                     Label("拾取眼前照片", 20, medium = true)
-                                    Label("在手机相册或显示器上打开照片，看向它并捏合。头显会短暂使用摄像头。", 15, Muted)
+                                    Label("在手机自带相册或显示器上全屏打开照片，再选此处进入相机取景。", 15, Muted)
                                 }
                                 Mark(Glyph.Next, 18)
                             }

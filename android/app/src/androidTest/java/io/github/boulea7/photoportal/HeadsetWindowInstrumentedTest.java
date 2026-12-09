@@ -44,6 +44,8 @@ public final class HeadsetWindowInstrumentedTest extends InstrumentationTestCase
             // Allow the operator to record the real compositor. Head and hand poses remain untouched.
             SystemClock.sleep(15_000);
             assertFalse("The spatial activity exited before the observation finished.", space.isFinishing());
+            instrumentation.runOnMainSync(() -> assertFalse("The library is still drawn over the spatial activity.",
+                    library.getWindow().getDecorView().isShown()));
         } finally {
             if (space != null) {
                 PortalXrActivity active = space;

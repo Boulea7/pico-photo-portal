@@ -46,11 +46,7 @@ import androidx.compose.ui.unit.dp
             PickupPhonePhoto(host)
         }
         state.connectedPhone != null -> Status("在手机上选一张照片，选好后会在这里显示。")
-        state.phones.isEmpty() && state.browserPages.isNotEmpty() -> {
-            Label("用手机浏览器打开", 15, Muted, modifier = Modifier.padding(start = 6.dp, top = 12.dp, bottom = 2.dp))
-            Label(state.browserPages.first(), 16, medium = true, modifier = Modifier.padding(horizontal = 6.dp))
-        }
-        state.phones.isEmpty() -> Status("尚未发现可连接的手机。")
+        state.phones.isEmpty() -> Status("手机无需安装应用。选「连接手机」，用手机浏览器打开拾景。")
     }
     if (state.phones.any { it.key != state.connectedKey }) {
         Label(if (state.connectedPhone == null) "选择手机" else "切换手机", 15, Muted,
@@ -67,8 +63,8 @@ import androidx.compose.ui.unit.dp
 }
 
 @Composable internal fun PhoneConnectionPanel(host: PhotoLibraryHost, state: PanelState, modifier: Modifier) {
-    var directPage by rememberSaveable { mutableStateOf(false) }
     val otherPhones = state.phones.any { it.key != state.connectedKey }
+    val empty = !otherPhones && !state.pending && state.connectedPhone == null && state.photo?.remoteId == null
     Column(modifier.padding(horizontal = 4.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (host.error.isNotBlank()) Status(host.error)
         if (host.cameraSettingsNeeded) Action("打开相机权限设置", host::cameraSettings, outline = true)
@@ -93,42 +89,53 @@ import androidx.compose.ui.unit.dp
                     Status("在手机上选择一张照片，选好后会在这里显示。")
                 }
             }
-            else -> {
-                SectionTitle("用手机浏览器打开拾景")
-                if (state.browserPages.isEmpty()) {
-                    Status("尚未发现同一 Wi-Fi 的拾景网页。")
-                    if (state.phones.isEmpty()) {
-                        MenuRow("使用头显网页", {
-                            directPage = !directPage
-                            if (directPage && !state.direct && !state.connecting) host.app.connect("", true)
-                        }, trailing = if (directPage) Glyph.Down else Glyph.Next)
-                    }
-                } else {
-                    state.browserPages.forEach { url -> Label(url, 19, medium = true, modifier = Modifier.padding(horizontal = 6.dp)) }
-                    Status("保持网页打开，在下方点手机名称。")
-                }
-            }
-        }
-        if (directPage) {
-            val room = state.session
-            if (state.direct && room != null) {
-                Label(room.origin + "/phone/", 19, medium = true, modifier = Modifier.padding(horizontal = 6.dp))
-                Label("配对码 ${room.pairCode}", 17, modifier = Modifier.padding(horizontal = 6.dp))
-                Status("在手机浏览器输入这个地址，用配对码连接后选照片。")
-            } else if (state.connecting) Status("正在打开头显网页…")
-            else MenuRow("重新打开头显网页", { host.app.connect("", true) }, trailing = Glyph.Next)
+            empty -> Status("让手机和头显连接同一 Wi-Fi，再用手机浏览器打开拾景。")
         }
         connectionError(state.connectionNote)?.let { Status(it) }
-        if (otherPhones) {
+        if (!state.pending && otherPhones) {
             SectionTitle(if (state.connectedPhone == null) "选择手机" else "切换手机")
             DeviceRows(host, state)
         }
+        PhoneWebEntry(host, state, empty)
         if (!state.pending) {
             MenuRow("手机没出现？", { host.phoneHelp = !host.phoneHelp }, trailing = if (host.phoneHelp) Glyph.Down else Glyph.Next)
             if (host.phoneHelp) {
                 Status("手机和头显需连同一 Wi-Fi。手机网页保持打开，若已停止共享可重新开启。")
                 MenuRow("重新查找", host::retryDiscovery)
                 MenuRow("其他连接方式", { host.show(LibraryPage.Connection) }, Glyph.Connect, trailing = Glyph.Next)
+            }
+        }
+    }
+}
+
+@Composable private fun PhoneWebEntry(host: PhotoLibraryHost, state: PanelState, empty: Boolean) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var directPage by rememberSaveable { mutableStateOf(false) }
+    MenuRow("手机上打开拾景网页", { expanded = !expanded }, Glyph.Connect,
+        trailing = if (expanded) Glyph.Down else Glyph.Next, outline = empty)
+    if (!expanded) return
+
+    val hasRelay = state.browserPages.isNotEmpty()
+    if (hasRelay) {
+        Status("在手机浏览器输入以下网址，并保持页面打开。")
+        state.browserPages.forEach { url -> Label(url, 17, medium = true, modifier = Modifier.padding(horizontal = 8.dp)) }
+        Status("在头显选择网页上的手机名称，再到手机上允许连接。")
+        MenuRow("使用头显网页", { directPage = !directPage }, trailing = if (directPage) Glyph.Down else Glyph.Next)
+    }
+    if (!hasRelay || directPage) {
+        val room = state.session
+        when {
+            state.pending -> Status("等待手机确认当前连接。")
+            state.direct && room != null -> {
+                Status("在手机浏览器打开以下网址，输入配对码，再选照片。")
+                Label(room.origin + "/phone/", 17, medium = true, modifier = Modifier.padding(horizontal = 8.dp))
+                Label("配对码 ${room.pairCode}", 17, modifier = Modifier.padding(horizontal = 8.dp))
+            }
+            state.connecting -> Status("正在连接…")
+            else -> {
+                Status(if (room != null || state.connectedPhone != null) "开启头显网页会切换当前连接。"
+                    else "可由头显提供网页，让同一 Wi-Fi 下的手机连接。")
+                MenuRow(if (hasRelay) "开启头显直连" else "使用头显网页", { host.app.connect("", true) }, trailing = Glyph.Next)
             }
         }
     }

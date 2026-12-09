@@ -62,6 +62,8 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     var phoneHelp by mutableStateOf(false)
     val entering get() = LibraryXrWindow.occupied
     private var xrRequest = restore?.getInt("xrRequest") ?: 0
+    var xrAfterSheet by mutableStateOf<Intent?>(null)
+        private set
     private var legacyXrResult = restore?.getBoolean("entering") == true && !restore.containsKey("xrRequest")
     private var opticalPickup = restore?.getBoolean("opticalPickup") ?: false
     private var pendingCameraPickup = restore?.getBoolean("pendingCameraPickup") ?: false
@@ -157,6 +159,7 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
 
     override fun onStop(owner: LifecycleOwner) {
         started = false
+        if (xrAfterSheet != null) cancelLaunch(xrRequest)
         activity.window.decorView.viewTreeObserver.removeOnWindowFocusChangeListener(focusChange)
         windowPickup.clear()
         relays.stop()
@@ -203,13 +206,19 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
             panelVisible()
             return
         }
-        if (LibraryXrWindow.recall(activity)) {
+        if (recallSpace()) {
             OpticalCameraRoute.clear(app)
-            legacyXrResult = false
-            xrRequest = 0
-            opticalPickup = false
             show(LibraryPage.Home)
         }
+    }
+
+    private fun recallSpace(): Boolean {
+        if (!LibraryXrWindow.recall(activity)) return false
+        legacyXrResult = false
+        xrRequest = 0
+        opticalPickup = false
+        xrAfterSheet = null
+        return true
     }
 
     @Suppress("DEPRECATION")
@@ -226,7 +235,9 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     }
 
     private fun importShare(uri: Uri) {
+        recallSpace()
         acceptedShare = uri.toString()
+        OpticalCameraRoute.clear(app)
         show(LibraryPage.Home)
         app.importImage(uri)
     }
@@ -340,24 +351,47 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         error = reason + "也可从手机选图发送。"
     }
 
-    @Suppress("DEPRECATION")
     private fun launchSpace(align: Boolean, optical: Boolean) {
         val request = LibraryXrWindow.begin(xrRequest)
         if (request == 0) return
         legacyXrResult = false
         xrRequest = request
         opticalPickup = optical
+        val closingSheet = app.spatialWindowReady && page in setOf(LibraryPage.Phones, LibraryPage.Connection, LibraryPage.LocalSend)
         show(LibraryPage.Home)
         if (optical) OpticalCameraRoute.arm(app, request) else OpticalCameraRoute.clear(app)
         val intent = Intent(activity, PortalXrActivity::class.java).putExtra("align", align).putExtra(LibraryXrWindow.EXTRA, request)
         if (optical) intent.putExtra("opticalCapture", true)
+        if (closingSheet) xrAfterSheet = intent else startSpace(intent)
+    }
+
+    fun sheetClosed(intent: Intent) {
+        if (xrAfterSheet !== intent) return
+        xrAfterSheet = null
+        val request = intent.getIntExtra(LibraryXrWindow.EXTRA, 0)
+        if (!LibraryXrWindow.awaitingLaunch(request)) {
+            if (xrRequest == request) { xrRequest = 0; opticalPickup = false }
+            return
+        }
+        startSpace(intent)
+    }
+
+    private fun cancelLaunch(request: Int) {
+        LibraryXrWindow.returned(request)
+        OpticalCameraRoute.clear(app, request)
+        xrRequest = 0
+        opticalPickup = false
+        xrAfterSheet = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startSpace(intent: Intent) {
+        val request = intent.getIntExtra(LibraryXrWindow.EXTRA, 0)
         try {
             activity.startActivityForResult(intent, request)
         } catch (_: ActivityNotFoundException) {
-            LibraryXrWindow.returned(request)
-            OpticalCameraRoute.clear(app, request)
-            xrRequest = 0
-            opticalPickup = false
+            val optical = opticalPickup
+            cancelLaunch(request)
             if (optical) opticalFallback("未找到空间查看器。") else error = "未找到空间查看器。"
         }
     }
