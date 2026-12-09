@@ -2,6 +2,8 @@
 
 [![在真实应用中把手机里的洞穴照片展开成空间场景](docs/media/preview.jpg)](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-demo.mp4)
 
+[38 秒功能演示](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-demo.mp4) · [按原片顺序看四次捏取和放置](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-four-scenes.mp4) · [iPhone 系统相册分享实录](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-iOS-Photos-Share.mp4)
+
 在手机上选一张照片，用右手捏起里面的景物，在房间里松手。近处的树、长椅或积雪先出现，远景随后补齐。向侧面移动可以看出深度，低头仍能在手机上看到原图。
 
 这个 PICO Space Pro 实验复现了辉辉剑神在 Vision Pro 上演示的动作。我们用 ImageGen 生成了洞穴瀑布、秋日长椅、雪夜街道和格鲁吉亚山道四张风景图，并为演示创作了配乐。[一分钟演示手卡](docs/demo.md) · [参考视频](https://www.bilibili.com/video/BV1G2ypzjE7Q/) · [分镜与验收记录](docs/fidelity.md)
@@ -46,10 +48,11 @@ npm start
 
 | 环境 | 实测结果 |
 | --- | --- |
-| 两台 Android 15 ARM64 模拟器 | 发送端 Firefox 从系统图库选取两张未预置的照片，直接传给另一台的 Android APK。接收端通过 LiteRT/XNNPACK 在设备内运行 MiDaS。两张各生成 119,568 个高斯，选图确认到可用约 1.16 秒和 0.99 秒。 |
+| 两台 Android 15 ARM64 模拟器 | 发送端 Firefox 从系统图库选取两张未预置的照片，直接传给另一台的 Android APK。接收端在设备内运行 MiDaS，每张生成 119,568 个高斯。从系统选图确认到可用，首次测得 1.16 秒和 0.99 秒，重新选取山道图测得 0.83 秒。最终侧载包另外在一台模拟器收取同张 JPEG，0.61 秒完成重建。接收端下线与重新开启后，发送端附近列表也会更新。 |
 | iPhone 17 Pro 模拟器，iOS 27.2 | 通过原生系统选图器发送山道照片，中继收到与原图相同的 779,968 字节。从系统「照片」打开另一张秋景，点「分享 → 拾景」，同一中继收到 900 × 900 的新图，手机回到「照片」。[iPhone 工程与安装](ios/) |
+| iPhone 模拟器投到 Android APK | 在原生系统选图器选择一张未预置的 848 × 566 照片。Android 收到的 156,272 字节 JPEG 与独立编码结果完全一致，在设备端生成 119,992 个高斯。两种模拟器通过测试宿主的 TCP 端口转发互通。 |
 | Mac 与手机网页 | 两端核对原图字节、撤回、松手和再次拿取。Mac 为另一张未预置的照片生成 180,000 个高斯，本次用时 3.16 秒。通过浏览器实际解码的二维码与手机配对入口一致。 |
-| 原生 GLES 双目 | 将生产渲染器接入离屏 GPU，用合成手和两眼位姿核验近远视差、遮挡、按深度展开，以及松手后的空间位置。测试可从四组真实场景重新生成左右眼画面。[可复跑的测试](tests/native-render/) |
+| 原生 GLES 双目 | 将生产渲染器接入离屏 GPU，用合成手和两眼位姿核验近远视差、遮挡、持续捏持、按深度展开，以及松手后的空间位置。57 项检查全部通过。测试可从四组真实场景重新生成左右眼画面。[可复跑的测试](tests/native-render/) |
 | PICO Space Pro 佩戴 | 本次开发时实体头显的调试通道离线。裸手命中率、实际透视和环境遮挡、佩戴帧率待在头显上测量。[逐镜复测方法](docs/fidelity.md) |
 
 ## 构建与核验

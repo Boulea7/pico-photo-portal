@@ -18,6 +18,10 @@
 
 现场开始前可以用桌面预演排练。在观看页点「重演样片」，或让另一台手机扫描**电脑显示器**上的配对码。用鼠标或手机触摸拖出并松手，滚轮或双指可近看。桌面按 `F` 收起控件，按 `Esc` 返回。[本机观看页](http://127.0.0.1:8787/)
 
+## 跟着录像排练
+
+完整版依次展示洞穴瀑布（0:00）、秋日长椅（0:25）、雪夜街道（0:47）和格鲁吉亚山道（1:09）。每章先观察手相对手机的位置，再看松手后的前后层，最后低头确认手机还留着原照。画面来自应用的原生离屏渲染，手机、房间和头手动作均为合成输入。相册和实际投送可从另外两支实录单独观看。[四景连续复演](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-four-scenes.mp4) · [两端操作实录](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-demo.mp4) · [iPhone 系统分享](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal-iOS-Photos-Share.mp4)
+
 ## 录屏里的三个时刻
 
 [手机保留原照](media/selected.jpg)。松手后，先看见洞顶与近处岩地，房间仍从中间透出。远景补齐后，侧移可以看见岩地相对落日的移动。
