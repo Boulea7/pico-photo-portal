@@ -10,6 +10,9 @@ add_library(photoportal SHARED
     xr_input.cpp
     xr_graphics.cpp
     environment_depth.cpp
+    optical_pickup.cpp
+    screen_camera.cpp
+    screen_photo.cpp
     phone_alignment.cpp
     scene_renderer.cpp
 )

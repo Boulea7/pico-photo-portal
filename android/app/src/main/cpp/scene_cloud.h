@@ -8,7 +8,6 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
-#include <numeric>
 #include <thread>
 #include <vector>
 
@@ -42,20 +41,36 @@ inline std::array<float, 6> covariance(Vec3 scale, const uint8_t* rotation) {
     return {dot(r0,r0),dot(r0,r1),dot(r0,r2),dot(r1,r1),dot(r1,r2),dot(r2,r2)};
 }
 
-inline std::vector<uint32_t> depthOrder(const Cloud& cloud, Vec3 eyeZ) {
-    const size_t n = cloud.gaussians.size();
-    std::vector<uint32_t> order(n), scratch(n), keys(n);
-    std::iota(order.begin(), order.end(), 0u);
-    for (size_t i = 0; i < n; ++i) {
-        const float depth = dot(vec(cloud.gaussians[i].data()), eyeZ);
+inline bool hasZeroEdgeWeight(const PackedGaussian& g) {
+    // The placed shader decodes its permanent edge weight from the low ten bits.
+    return (uint32_t(g[11]) & 1023u) == 0;
+}
+
+inline std::vector<uint32_t> depthOrder(const Cloud& cloud, Vec3 eyeZ, bool includeMasked=false) {
+    std::array<std::array<uint32_t, 256>, 4> counts{};
+    std::vector<uint32_t> keys(cloud.gaussians.size()), order;
+    order.reserve(includeMasked ? cloud.gaussians.size() : cloud.firstOrder.size());
+    for (uint32_t i = 0; i < cloud.gaussians.size(); ++i) {
+        const auto& g = cloud.gaussians[i];
+        if (!includeMasked && hasZeroEdgeWeight(g)) continue;
+        const float depth = dot(vec(g.data()), eyeZ);
         uint32_t bits;
         std::memcpy(&bits, &depth, sizeof(bits));
-        // Monotonic integer keys preserve the sign and order of finite floats.
-        keys[i] = bits ^ (bits & 0x80000000u ? 0xffffffffu : 0x80000000u);
+        // Signed zero is one depth; equal depths keep their original compositing order.
+        if ((bits << 1) == 0) bits = 0;
+        const uint32_t key = bits ^ (bits & 0x80000000u ? 0xffffffffu : 0x80000000u);
+        keys[i] = key;
+        order.push_back(i);
+        // The byte histograms are independent of the later scatter order.
+        for (unsigned pass = 0; pass < counts.size(); ++pass)
+            ++counts[pass][(key >> (8*pass)) & 255];
     }
-    for (unsigned shift = 0; shift < 32; shift += 8) {
-        std::array<uint32_t, 256> ends{};
-        for (const uint32_t i : order) ++ends[(keys[i] >> shift) & 255];
+    if (order.empty()) return order;
+    std::vector<uint32_t> scratch(order.size());
+    for (unsigned pass = 0; pass < counts.size(); ++pass) {
+        auto& ends = counts[pass];
+        const unsigned shift = 8*pass;
+        if (ends[(keys[order.front()] >> shift) & 255] == order.size()) continue;
         uint32_t start = 0;
         for (auto& count : ends) {
             const uint32_t end = start + count;
@@ -89,8 +104,6 @@ inline std::shared_ptr<Cloud> decodeCloud(const std::vector<uint8_t>& bytes, Cam
     const size_t available = bytes.size() / 32, samples = std::min(available, kBudget);
     auto cloud = std::make_shared<Cloud>();
     cloud->gaussians.reserve(samples);
-    std::vector<float> depths;
-    depths.reserve(samples);
     for (size_t i = 0; i < samples; ++i) {
         const uint8_t* p = bytes.data() + (i * uint64_t(available) / samples) * 32;
         const Vec3 center{readFloat(p),readFloat(p+4),readFloat(p+8)};
@@ -101,13 +114,20 @@ inline std::shared_ptr<Cloud> decodeCloud(const std::vector<uint8_t>& bytes, Cam
         const auto c = covariance(size, p+28);
         cloud->gaussians.push_back({center.x,center.y,center.z,float(p[24]*256 + p[25]),
                                     c[0],c[1],c[2],float(p[26]*256 + p[27]),c[3],c[4],c[5],0});
-        depths.push_back(center.z);
     }
-    if (depths.empty()) return {};
-    std::sort(depths.begin(), depths.end());
-    const float p05 = depths[(depths.size()-1)*5/100], p50 = depths[depths.size()/2];
-    const float p95 = depths[(depths.size()-1)*95/100];
-    const float spread = std::max(0.005f, std::log(p95/p05));
+    if (cloud->gaussians.empty()) return {};
+    // The initial far-to-near order also supplies the source depth percentiles.
+    // Include every valid record here so cropping cannot shift the pivot or reveal timing.
+    cloud->firstOrder = depthOrder(*cloud, {0,0,-1}, true);
+    const size_t last = cloud->firstOrder.size()-1;
+    auto depthAt = [&](size_t ascending) { return cloud->gaussians[cloud->firstOrder[last-ascending]][2]; };
+    const float p05 = depthAt(last*5/100), p50 = depthAt(cloud->firstOrder.size()/2);
+    const float p95 = depthAt(last*95/100);
+    auto logRatio = [p05](float z) {
+        const float ratio=z/p05;
+        return std::isinf(ratio) ? float(std::log(double(z)/p05)) : std::log(ratio);
+    };
+    const float spread = std::max(0.005f, logRatio(p95));
     if (!(camera.width > 0 && camera.height > 0 && camera.fx > 0 && camera.fy > 0 &&
           std::isfinite(camera.fx) && std::isfinite(camera.fy) &&
           std::isfinite(camera.cx) && std::isfinite(camera.cy))) {
@@ -115,7 +135,7 @@ inline std::shared_ptr<Cloud> decodeCloud(const std::vector<uint8_t>& bytes, Cam
     }
     for (uint32_t i=0; i<cloud->gaussians.size(); ++i) {
         auto& g=cloud->gaussians[i];
-        const float rank=sat(std::log(g[2]/p05)/spread);
+        const float rank=sat(logRatio(g[2])/spread);
         const float u=(camera.fx*g[0]/g[2]+camera.cx)/camera.width;
         const float v=(camera.fy*g[1]/g[2]+camera.cy)/camera.height;
         float edge=sceneEdge(u,v,rank);
@@ -132,7 +152,11 @@ inline std::shared_ptr<Cloud> decodeCloud(const std::vector<uint8_t>& bytes, Cam
     cloud->pivot = {(camera.width*.5f-camera.cx)*p50/camera.fx,
                     (camera.height*.5f-camera.cy)*p50/camera.fy,p50};
     cloud->widthAtPivot = std::max(.001f, p50 * camera.width / camera.fx);
-    cloud->firstOrder = depthOrder(*cloud, {0,0,-1});
+    // The pickup animation samples the complete texture; only the placed draw is cropped.
+    auto& order = cloud->firstOrder;
+    order.erase(std::remove_if(order.begin(), order.end(), [&](uint32_t i) {
+        return hasZeroEdgeWeight(cloud->gaussians[i]);
+    }), order.end());
     return cloud;
 }
 

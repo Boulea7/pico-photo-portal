@@ -26,18 +26,10 @@ let seedEmptyRoom = false;
 let loadedCatalog = false;
 let drag = null;
 let zoom = 1;
-let lastPhase = "";
-let quietTimer = 0;
 let noticeTimer = 0;
 
 function controls(show = true) {
-  clearTimeout(quietTimer);
   viewer.dataset.quiet = String(!show);
-  if (show && current && connection === "online" && !current.needsPublish && !changing) {
-    quietTimer = setTimeout(() => {
-      if (!album.open && !pairing.open && !drag) viewer.dataset.quiet = "true";
-    }, 6500);
-  }
 }
 
 function message(text) {
@@ -57,7 +49,7 @@ function describeError(error) {
   if (error.status === 409) return "空间中的照片状态已更新，请再试一次。";
   if (error.status === 413) return "照片超过 12 MiB，请选择较小的照片。";
   if (error.status === 415 || error.status === 422) return "空间无法读取此格式，请重新选择照片。";
-  if (error.status === 403 || error.status === 404 || error.status === 410) return "配对已失效，请重新扫描空间端的二维码。";
+  if (error.status === 403 || error.status === 404 || error.status === 410) return "配对已失效。点「连接头显」，输入新的八位配对码。";
   if (error.status === 429) return "尝试过于频繁，请稍后再试。";
   return "暂时无法联系空间。请确认手机与头显在同一局域网后重试。";
 }
@@ -67,33 +59,32 @@ function ui() {
   const state = room?.state;
   const shared = current && state?.photo && current.remoteId === state.photo.id;
   const phase = shared ? state.phase : "empty";
-  const labels = { online: "空间已连接", retry: "正在重连", connecting: "正在连接", unpaired: "连接空间" };
+  const labels = { online: "已连接头显", retry: "正在重连", connecting: "正在连接", unpaired: "连接头显" };
   $("connection-label").textContent = labels[connection];
   $("open-pair").dataset.status = connection;
   viewer.dataset.lifted = String(phase === "lifted" || !!drag);
   $("share").hidden = !current?.share;
-  $("blank").hidden = !!current || !loadedCatalog || changing;
+  $("blank").hidden = !!current;
+  $("corners").hidden = !current || zoom > 1.01;
+  $("photo-title").textContent = current?.item.title || "等待选择照片";
   send.hidden = !current || !paired;
   send.disabled = !!(changing || publishing || restoring || drag);
   send.textContent = { empty: "同步当前照片", staged: "投送到空间", lifted: "收回照片", placed: "再次拿取" }[phase];
 
   let hint;
-  if (changing || restoring) hint = "正在打开照片…";
-  else if (publishing) hint = "正在同步照片…";
-  else if (connection === "retry") hint = "正在重新连接空间…";
-  else if (connection === "connecting") hint = "正在连接空间…";
-  else if (!paired) hint = "连接空间后，即可从照片中拿取场景";
+  if (publishing) hint = "正在发送照片，等待中继确认…";
+  else if (changing || restoring) hint = "正在打开照片…";
+  else if (connection === "retry") hint = "连接中断，正在重新连接…";
+  else if (connection === "connecting") hint = "正在连接头显会话…";
   else if (zoom > 1.01) hint = "双击还原照片，再从空间中拿取";
+  else if (!paired) hint = current ? "可按 1、2、3 标定。点「连接头显」发送这张照片。" : "选择一张照片，也可以先连接头显。";
   else if (drag) hint = drag.latest?.progress >= 0.88 ? "松手投送" : "向右拖出，拖回可取消";
-  else if (phase === "staged") hint = "在头显中捏起照片，或用手指向右拖出";
+  else if (phase === "staged") hint = "中继已收图。在头显中依次捏合相框的 1、2、3。";
   else if (phase === "lifted") hint = "照片已拿起";
   else if (phase === "placed") hint = "已投送到空间";
-  else hint = current ? "同步当前照片后，即可在空间中拿取" : "从相册选取照片";
+  else if (state?.phase === "lifted") hint = "头显正在拿取上一张照片，放下后可发送这张。";
+  else hint = current ? "当前照片待发送。点「同步当前照片」。" : "已连接，选择一张照片即可发送。";
   $("hint").textContent = hint;
-  if (phase !== lastPhase && shared) {
-    $("a11y-state").textContent = { staged: "照片已就绪，可以拿取。", lifted: "照片已拿起。", placed: "已投送到空间。" }[phase] || "";
-  }
-  lastPhase = phase;
 }
 
 function renderGrid(grid, items) {
@@ -135,8 +126,8 @@ function openPair() {
   gestures.cancel();
   controls();
   $("pair-intro").textContent = connection === "online"
-    ? "手机已连接到空间。连接其他空间时，可输入新的配对码。"
-    : "用手机相机扫描空间端的二维码，或输入空间端显示的配对码。两台设备需连接同一局域网。";
+    ? "已连接当前头显。要换一场会话，请输入另一台头显的八位配对码。"
+    : "在头显中打开「更多 → 其他连接方式 → 配对码与二维码」，输入八位配对码。";
   sheetMessage("pair-error", "");
   pairing.showModal();
 }
@@ -154,7 +145,6 @@ async function display(item, remoteId, ticket) {
   }
   const previous = current;
   current = { item, prepared, remoteId, needsPublish: !remoteId, share: shareableFile(item, prepared.blob) };
-  viewer.style.setProperty("--photo-ratio", String(prepared.width / prepared.height));
   photo.alt = item.title;
   photo.src = prepared.url;
   surface.hidden = false;
@@ -288,11 +278,10 @@ function reconcile() {
     seedEmptyRoom = false;
     if (current?.remoteId === state.photo.id || current?.needsPublish) return;
     void restore(room, state.photo.id);
-  } else if (seedEmptyRoom && (current || samples.length)) {
-    // Only seed an initially empty session. A deliberate reset must stay empty.
+  } else if (seedEmptyRoom && current) {
+    // Carry a displayed photo into an empty session only once. A reset must stay empty.
     seedEmptyRoom = false;
-    if (current) void publish(current, room).then(controls);
-    else void selectPhoto(samples[0]);
+    void publish(current, room).then(controls);
   } else if (current && !restoring) {
     current.remoteId = null;
     ui();
@@ -307,12 +296,12 @@ function connect(pair) {
   drag = null;
   restoring = null;
   publishing = null;
-  deferredSelection = null;
+  deferredSelection = current?.needsPublish ? current : null;
   changing = false;
   changeNumber++;
   copy.hide();
   knownPhotos.clear();
-  if (current) { current.remoteId = null; current.needsPublish = false; }
+  if (current) current.remoteId = null;
   connection = "connecting";
   seedEmptyRoom = true;
   const owner = new PhoneRoom(pair, state => {
@@ -330,8 +319,7 @@ function connect(pair) {
       room = null;
       rememberPair(null);
       controls();
-      message("配对已失效，请重新扫描空间端的二维码。");
-      if (!current && !changing && samples.length) void selectPhoto(samples[0]);
+      message("配对已失效。点「连接头显」，输入新的八位配对码。");
     } else if (status === "online") {
       rememberPair(pair);
       if (reconnecting && current?.needsPublish) deferredSelection = current;
@@ -389,7 +377,7 @@ function queueMove(g) {
   }, wait);
 }
 
-function beginDrag(visible = true) {
+function beginDrag(visible, start = { x: 0.5, y: 0.5 }) {
   const id = current?.remoteId;
   const state = room?.state;
   if (drag || changing || publishing || restoring || connection !== "online" ||
@@ -397,12 +385,12 @@ function beginDrag(visible = true) {
   if (visible && (!photo.complete || !photo.naturalWidth)) return false;
   const g = { room, id, visible, started: false, ending: false, dirty: false, sentAt: 0, timer: 0 };
   drag = g;
-  if (visible) copy.source(photo);
+  if (visible) copy.source(photo, start);
   controls(false);
   ui();
   g.room.enqueue(async () => {
     if (g.room.state.phase === "placed") await g.room.action("replay", id);
-    await g.room.action("lift", id, { x: 0.5, y: 0.5, progress: 0 });
+    await g.room.action("lift", id, { x: start.x, y: start.y, progress: 0 });
     g.started = true;
     queueMove(g);
   }).catch(error => {
@@ -449,7 +437,7 @@ const gestures = photoGestures($("stage"), surface, photo, {
       controls();
     }
   },
-  begin: beginDrag, move: moveDrag, end: finishDrag,
+  begin: position => beginDrag(true, position), move: moveDrag, end: finishDrag,
 });
 
 send.addEventListener("click", async () => {
@@ -534,8 +522,7 @@ else ui();
 loadSamples().then(photos => {
   samples = photos;
   albumContent();
-  if (!room && !current && !changing && samples.length) void selectPhoto(samples[0]);
-  else reconcile();
+  reconcile();
 }).catch(() => {
   sheetMessage("album-error", "示例照片暂时无法载入。你仍可从系统相册选取照片。");
 }).finally(() => {

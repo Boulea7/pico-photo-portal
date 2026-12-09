@@ -148,6 +148,57 @@ public class DirectServerTest {
         throw new AssertionError("Reconstruction did not publish its scene");
     }
 
+    @Test public void aNearbyInvitationNeverSharesThePreviousPhotoAndOnlyAnAcceptedRoomCanStagePulls() throws Exception {
+        JSONObject first = grant();
+        String firstId = stage(base(first), first.getString("phoneToken"), ALBUM, false)
+                .getJSONObject("state").getJSONObject("photo").getString("id");
+        JSONObject declined = server.invitePhone();
+        assertTrue(get(base(declined) + "/events", declined.getString("phoneToken")).json(200).getJSONObject("state").isNull("photo"));
+        assertEquals(403, get(base(first) + "/photo/" + firstId, declined.getString("phoneToken")).status);
+        assertThrows(IOException.class, () -> server.stagePhonePhoto(declined.getString("id"), "image/jpeg", ALBUM));
+        assertTrue(server.finishInvitation(declined.getString("id"), false));
+        assertEquals(404, get(base(declined) + "/events", declined.getString("phoneToken")).status);
+        assertArrayEquals(ALBUM, get(base(first) + "/photo/" + firstId, first.getString("viewerToken")).bytes);
+
+        JSONObject approved = server.invitePhone();
+        assertFalse(server.finishInvitation(declined.getString("id"), true));
+        assertTrue(server.finishInvitation(approved.getString("id"), true));
+        assertEquals(404, get(base(first) + "/events", first.getString("phoneToken")).status);
+        String roomId = approved.getString("id"), viewer = approved.getString("viewerToken");
+        JSONObject photo = server.stagePhonePhoto(roomId, "image/jpeg", ALBUM).getJSONObject("state").getJSONObject("photo");
+        String photoId = photo.getString("id");
+        assertEquals(DirectPhoto.sha256(ALBUM), photo.getString("sha256"));
+        assertArrayEquals(ALBUM, get(base(approved) + "/photo/" + photoId, viewer).bytes);
+        assertEquals("generated", awaitScene(base(approved), viewer, photoId).getString("source"));
+        assertThrows(IOException.class, () -> server.stagePhonePhoto(roomId, "image/jpeg", new byte[]{1, 2, 3}));
+    }
+
+    @Test public void aOneTimeLanImportIsPreparedInIsolationBeforeReplacingTheConnectedPhone() throws Exception {
+        JSONObject previous = grant();
+        String oldRoom = base(previous), oldToken = previous.getString("phoneToken");
+        assertThrows(IOException.class, () -> server.prepareImport("image/png", new byte[]{4, 5}));
+        assertTrue(get(oldRoom + "/events", oldToken).json(200).getJSONObject("state").isNull("photo"));
+        JSONObject imported = server.prepareImport("image/jpeg", ALBUM);
+        assertTrue(get(oldRoom + "/events", oldToken).json(200).getJSONObject("state").isNull("photo"));
+        assertEquals(403, get(base(imported) + "/events", oldToken).status);
+        assertTrue(server.finishInvitation(imported.getString("id"), true));
+        String viewer = imported.getString("viewerToken");
+        JSONObject photo = get(base(imported) + "/events", viewer).json(200).getJSONObject("state").getJSONObject("photo");
+        assertArrayEquals(ALBUM, get(base(imported) + "/photo/" + photo.getString("id"), viewer).bytes);
+        assertEquals(404, get(oldRoom + "/events", oldToken).status);
+    }
+
+    @Test public void completedPhonesLoseTheirOriginalGrantsWhileAnotherPhonesInvitationStaysIsolated() throws Exception {
+        JSONObject old = grant();
+        String id = server.stagePhonePhoto(old.getString("id"), "image/jpeg", ALBUM).getJSONObject("state").getJSONObject("photo").getString("id");
+        JSONObject next = server.invitePhone();
+        server.retireRoom(old.getString("id"));
+        assertEquals(404, get(base(old) + "/photo/" + id, old.getString("phoneToken")).status);
+        assertEquals(404, get(base(old) + "/photo/" + id, old.getString("viewerToken")).status);
+        assertTrue(server.finishInvitation(next.getString("id"), true));
+        assertTrue(get(base(next) + "/events", next.getString("viewerToken")).json(200).getJSONObject("state").isNull("photo"));
+    }
+
     @Test public void bundledPhoneUploadsOriginalAndReadsTheMatchingPackagedScene() throws Exception {
         assertEquals("pico-photo-portal", get("/api/health", null).json(200).getString("service"));
         assertEquals(308, get("/", null).status);

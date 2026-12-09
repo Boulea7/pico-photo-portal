@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Network
 import UniformTypeIdentifiers
 
 private enum CheckFailure: Error { case failed(String) }
@@ -19,8 +20,10 @@ enum NativeChecks {
     static func main() async {
         do {
             try addressChecks()
+            try invitationChecks()
+            try phoneRequestChecks()
             let fixture = try await imageChecks()
-            print("PASS  local pairing addresses, fragment parsing, HEIC and metadata, system item providers, exact sample bytes")
+            print("PASS  nearby invitation peer binding, local pairing addresses, fragment parsing, HEIC and metadata, system item providers, exact sample bytes")
             let args = CommandLine.arguments.dropFirst()
             if args.count == 2, args.first == "--relay", let value = args.last {
                 let origin = try LocalRelay.address(value)
@@ -58,6 +61,51 @@ enum NativeChecks {
         try rejects({ _ = try Pairing.link(text + "&s=extra") }, "ambiguous pairing fragment")
         try rejects({ _ = try Pairing.link(text.replacingOccurrences(of: "/phone/", with: "/viewer/")) },
                     "rejected viewer credential")
+    }
+
+    private static func invitationChecks() throws {
+        let mask = Data([255, 255, 255, 128])
+        let local = Data([192, 168, 17, 130])
+        try check(NearbyInvitation.sameSubnet(Data([192, 168, 17, 159]), local: local, mask: mask), "direct Wi-Fi prefix")
+        try check(!NearbyInvitation.sameSubnet(Data([192, 168, 17, 31]), local: local, mask: mask), "routed private peer rejected")
+        func invitation(_ origin: String, peer: String, allowLoopback: Bool = false) throws -> NearbyInvitation {
+            let body = try JSONSerialization.data(withJSONObject: ["version": 1, "headsetName": "PICO QA", "origin": origin,
+                                                                  "id": UUID().uuidString, "phoneToken": UUID().uuidString])
+            return try NearbyInvitation(body: body, peer: NWEndpoint.Host(peer), allowLoopback: allowLoopback)
+        }
+        for peer in ["192.168.17.5", "::ffff:192.168.17.5"] {
+            let nearby = try invitation("http://192.168.17.5:8787", peer: peer)
+            try check(nearby.headsetName == "PICO QA", "request bound to incoming IPv4 peer")
+        }
+        _ = try invitation("http://[fd10::1]:8787", peer: "fd10::1")
+        _ = try invitation("http://127.0.0.1:8787", peer: "127.0.0.1", allowLoopback: true)
+        for (origin, peer) in [("http://192.168.17.6:8787", "192.168.17.5"), ("http://relay.local:8787", "relay.local"),
+                               ("http://8.8.8.8:8787", "8.8.8.8"), ("http://127.0.0.1:8787", "127.0.0.1"),
+                               ("http://[::1]:8787", "::1"), ("http://u@10.8.0.2:8787", "10.8.0.2"),
+                               ("http://10.8.0.2:8787/phone/", "10.8.0.2"), ("http://10.8.0.2:8787/#a", "10.8.0.2")] {
+            try rejects({ _ = try invitation(origin, peer: peer) }, "invalid nearby callback")
+        }
+    }
+
+    private static func phoneRequestChecks() throws {
+        let prefix = "POST /v1/connect HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+        let partial = try PhoneRequest(Data((prefix + "{").utf8))
+        let complete = try PhoneRequest(Data((prefix + "{}").utf8))
+        try check(partial == nil && complete?.body == Data("{}".utf8), "incremental bounded invitation parser")
+        let tag = "\"selected-photo\""
+        let get = "GET /v1/photo HTTP/1.1\r\nIf-None-Match: " + tag + "\r\n\r\n"
+        let request = try PhoneRequest(Data(get.utf8))
+        try check(request?.route == .photo && request?.headers["if-none-match"] == tag, "conditional pull request")
+        let ack = "POST /v1/ack HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+        let receipt = try PhoneRequest(Data(ack.utf8))
+        try check(receipt?.route == .ack, "acknowledgement route")
+        let disconnect = try PhoneRequest(Data("POST /v1/disconnect HTTP/1.1\r\nContent-Length: 0\r\n\r\n".utf8))
+        try check(disconnect?.route == .disconnect, "authenticated disconnect route")
+        for invalid in [prefix + "{}x", prefix.replacingOccurrences(of: "Content-Type:", with: "Origin: http://site.local\r\nContent-Type:") + "{}",
+                        get.replacingOccurrences(of: "/v1/photo", with: "/v1/photo?all"),
+                        get.replacingOccurrences(of: "If-None-Match:", with: "Transfer-Encoding: chunked\r\nIf-None-Match:")] {
+            try rejects({ _ = try PhoneRequest(Data(invalid.utf8)) }, "limited native routes and request framing")
+        }
     }
 
     private static func imageChecks() async throws -> UploadPhoto {

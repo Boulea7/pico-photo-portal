@@ -10,6 +10,8 @@ struct PairingView: View {
     @State private var working = false
     @State private var manual = false
     @State private var error: String?
+    @ObservedObject var nearby: NearbyPhone
+    @State private var deviceName = ""
     let prior: Pairing?
     let onPair: (Pairing) throws -> Void
     let onForget: () throws -> Void
@@ -17,6 +19,21 @@ struct PairingView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Toggle("允许附近的 PICO 发现", isOn: Binding(get: { nearby.enabled }, set: {
+                        nearby.configure(enabled: $0, name: nearby.name)
+                    })).accessibilityIdentifier("nearbyEnabled")
+                    TextField("在 PICO 上显示的手机名称", text: $deviceName)
+                        .autocorrectionDisabled().accessibilityIdentifier("nearbyName")
+                    Button("保存手机名称") { nearby.configure(enabled: nearby.enabled, name: deviceName) }
+                        .disabled(deviceName == nearby.name || deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || deviceName.utf8.count > 50)
+                    if let problem = nearby.problem {
+                        Text(problem).font(.footnote)
+                        Button("重新查找局域网") { nearby.configure(enabled: nearby.enabled, name: nearby.name) }
+                    }
+                } header: { Text("附近发现") } footer: {
+                    Text("保持拾景在前台。头显选择这部手机后，需要你在手机上同意连接。")
+                }
                 if let prior {
                     Section("当前头显") {
                         Text(prior.origin.host() ?? "").font(.body.monospaced())
@@ -42,8 +59,8 @@ struct PairingView: View {
                     Button("连接头显") { connect(link: link) }
                         .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("connectLink")
-                } footer: {
-                    Text("在同一 Wi-Fi 下，打开头显里的配对页。")
+                } header: { Text("手动配对") } footer: {
+                    Text("在同一 Wi-Fi 下，打开头显里的配对页。连接后会发送手机上已选的照片。")
                 }
                 Section {
                     DisclosureGroup("使用八位配对码", isExpanded: $manual) {
@@ -67,10 +84,11 @@ struct PairingView: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .disabled(working)
-            .navigationTitle("配对头显")
+            .navigationTitle("连接设置")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() }.disabled(working) } }
         }
         .interactiveDismissDisabled(working)
+        .onAppear { deviceName = nearby.name }
         .onDisappear { discovery.stop() }
         .sheet(isPresented: $scanning) {
             NavigationStack {

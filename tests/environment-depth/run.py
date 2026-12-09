@@ -55,6 +55,7 @@ def main():
         exe = work / 'environment-depth'
         subprocess.run([env.get('CXX', 'c++'), '-std=c++17', '-O2', '-DXR_USE_GRAPHICS_API_OPENGL_ES',
                         *flags, str(HERE / 'verify.cpp'), str(NATIVE / 'environment_depth.cpp'),
+                        str(HERE / 'optical_pickup_test.cpp'), str(NATIVE / 'optical_pickup.cpp'), str(NATIVE / 'screen_photo.cpp'),
                         '-lEGL', '-lGLESv2', '-o', str(exe)], check=True)
         return subprocess.run([str(exe)], env=env).returncode
 

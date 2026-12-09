@@ -183,6 +183,10 @@ test('only intended public files are served; range requests support local media'
   await writeFile(join(web, 'index.html'), '<body>portal</body>');
   await writeFile(join(assets, 'room.webp'), Buffer.from('range'));
   await writeFile(join(assets, 'private.jpg'), pixel);
+  await writeFile(join(assets, 'catalog.json'), JSON.stringify({ photos: [
+    { id: 'private', url: '/elsewhere/private.jpg', sha256: digest(pixel) },
+    { id: 'private', url: '/assets/private.jpg', sha256: 'bad' },
+  ] }));
   await symlink(join(assets, 'private.jpg'), join(web, 'outside.jpg'));
   const { base } = await start(t, { web, assets });
   assert.equal((await fetch(base + '/')).status, 200);
@@ -228,12 +232,15 @@ test('only one model worker runs and stale or timed-out jobs cannot attach to th
 test('known demo requires matching source bytes; generated scene stays authenticated and in memory', async t => {
   const dir = await scratch(t);
   const assets = join(dir, 'assets');
-  const scene = join(assets, 'scenes/waterfall');
+  const id = 'additional-sample';
+  const photo = { id, title: 'Gallery fixture', url: `/assets/${id}.jpg`, sha256: digest(pixel) };
+  const scene = join(assets, 'scenes', id);
   await mkdir(scene, { recursive: true });
   const meta = { sourceSha256: digest(pixel), count: 1, engine: 'protocol-test' };
   await writeFile(join(scene, 'scene.json'), JSON.stringify({ ...meta, splatSha256: digest(Buffer.alloc(32, 7)) }));
   await writeFile(join(scene, 'scene.splat'), Buffer.alloc(32, 7));
-  await writeFile(join(assets, 'waterfall.jpg'), pixel);
+  await writeFile(join(assets, `${id}.jpg`), pixel);
+  await writeFile(join(assets, 'catalog.json'), JSON.stringify({ photos: [photo] }));
   const fixture = join(dir, 'fixture-worker');
   const workerCode = [
     '#!/usr/bin/env node',
@@ -247,7 +254,10 @@ test('known demo requires matching source bytes; generated scene stays authentic
     '});',
   ].join('\n');
   await writeFile(fixture, workerCode, { mode: 0o700 });
-  const { create } = await start(t, { assets, generator: fixture, maxSceneBytes: 4096 });
+  const { base, create } = await start(t, { assets, generator: fixture, maxSceneBytes: 4096 });
+  assert.deepEqual(Buffer.from(await (await fetch(base + photo.url)).arrayBuffer()), pixel);
+  assert.equal((await (await fetch(`${base}/assets/scenes/${id}/scene.json`)).json()).sourceSha256, photo.sha256);
+  assert.deepEqual(Buffer.from(await (await fetch(`${base}/assets/scenes/${id}/scene.splat`)).arrayBuffer()), Buffer.alloc(32, 7));
   const room = await create();
   async function reconstruct() {
     const uploaded = await (await room.upload()).json();
@@ -262,13 +272,16 @@ test('known demo requires matching source bytes; generated scene stays authentic
   }
   const sample = await reconstruct();
   assert.equal(sample.state.source, 'sample');
-  assert.equal(sample.state.sampleId, 'waterfall');
+  assert.equal(sample.state.sampleId, id);
   await writeFile(join(scene, 'scene.splat'), Buffer.alloc(32, 9));
   const sampleData = await fetch(sample.url + '/scene.splat', { headers: auth(room.phoneToken) });
   assert.equal(Buffer.from(await sampleData.arrayBuffer())[0], 7);
   assert.equal((await reconstruct()).state.source, 'generated');
   await writeFile(join(scene, 'scene.splat'), Buffer.alloc(32, 7));
-  await writeFile(join(assets, 'waterfall.jpg'), Buffer.from('different original'));
+  await writeFile(join(assets, 'catalog.json'), JSON.stringify({ photos: [{ ...photo, sha256: digest(Buffer.from('stale')) }] }));
+  assert.equal((await reconstruct()).state.source, 'generated');
+  await writeFile(join(assets, 'catalog.json'), JSON.stringify({ photos: [photo] }));
+  await writeFile(join(assets, `${id}.jpg`), Buffer.from('different original'));
   const generated = await reconstruct();
   assert.equal(generated.state.source, 'generated');
   assert.equal((await fetch(generated.url + '/scene.splat')).status, 403);

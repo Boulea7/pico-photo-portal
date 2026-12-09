@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>PortalPhotoGroup</key>
+	<string>group.$(PORTAL_BUNDLE_ID).photos</string>
 	<key>PortalKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(PORTAL_BUNDLE_ID).pairing</string>
 	<key>NSAppTransportSecurity</key>
@@ -71,9 +73,10 @@
 		</dict>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>发现同一局域网内的拾景中继，并将您选中的照片投送到配对的头显。</string>
+	<string>让同一 Wi-Fi 的 PICO 找到这部手机，在你同意后投送你选中的照片。</string>
 	<key>NSBonjourServices</key>
 	<array>
+		<string>_pp-phone._tcp</string>
 		<string>_photoportal._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>

@@ -128,6 +128,18 @@ void requestPhoneRealignment() {
     resetGeneration.fetch_add(1, std::memory_order_relaxed);
 }
 
+PhoneAlignmentFrame contactOnCapturedPlane(const PhonePlane& plane, const float* pinch,
+                                           const float* aimOrigin, const float* aimDirection, bool headAim) {
+    PhoneAlignmentFrame frame;
+    if (!(plane.widthM>0 && plane.heightM>0) || !std::isfinite(plane.widthM) || !std::isfinite(plane.heightM) ||
+        !finite(vec(plane.center)) || !finite(vec(plane.right)) || !finite(vec(plane.up)) ||
+        length(cross(vec(plane.right),vec(plane.up)))<.5f) return frame;
+    frame.plane=plane; frame.calibrated=frame.planeValid=true; frame.consumesSelect=false;
+    frame.status=PhoneAlignmentStatus::ReadyFixed;
+    if (pinch && finite(vec(pinch))) locateContact(frame,vec(pinch),aimOrigin,aimDirection,headAim);
+    return frame;
+}
+
 void PhoneAlignment::reset() {
     const float aspect = photoAspect_;
     *this = PhoneAlignment{};
@@ -218,6 +230,7 @@ PhoneAlignmentFrame PhoneAlignment::update(double time, bool rightTracked,
     const bool needsPalm = (cornerCount_ > 0 && followsPalm_) || (sampling_ && sampleFollowsPalm_);
 
     PhoneAlignmentFrame out;
+    out.acceptedCorners = cornerCount_;
     out.calibrated = cornerCount_ == 3;
     out.status = alignmentStatus();
     if (out.calibrated && (!followsPalm_ || palmOK)) {
@@ -260,6 +273,7 @@ PhoneAlignmentFrame PhoneAlignment::update(double time, bool rightTracked,
         consumesHold_ = true;
     }
     if (!sampling_) return out;
+    out.measuringCorner = true;
     const Vec3 sample = sampleFollowsPalm_ ?
         rotateByPalm(supportHand, fingers - vec(supportHand.position), true) : fingers;
     if (sampleCount_ == 0 || length(sample - sampleOrigin_) > cornerStabilityM) {
@@ -274,6 +288,8 @@ PhoneAlignmentFrame PhoneAlignment::update(double time, bool rightTracked,
     out.holdProgress = static_cast<float>(std::clamp((time - sampleSince_) / cornerHoldSeconds, 0., 1.));
     if (out.holdProgress >= 1 && sampleCount_ >= 3) {
         acceptCorner(sampleMean_);
+        out.acceptedCorners = cornerCount_;
+        out.measuringCorner = false;
         sampling_ = false;
         out.holdProgress = 0;
         out.status = alignmentStatus();
@@ -288,43 +304,52 @@ PhoneAlignmentFrame PhoneAlignment::update(double time, bool rightTracked,
 const char* phoneAlignmentHint(PhoneAlignmentStatus status, bool english) {
     switch (status) {
         case PhoneAlignmentStatus::NeedTopLeft:
-            return english ? "Hold the phone in your left hand, or set it down and move that hand away. Pinch and hold the photo’s top left." :
-                             "左手托住手机，或放稳并移开左手。捏住照片左上角。";
-        case PhoneAlignmentStatus::NeedTopRight:
-            return english ? "Release, then pinch and hold the photo’s top right." : "松开，在照片右上角捏住片刻。";
-        case PhoneAlignmentStatus::NeedBottomRight:
-            return english ? "Release, then pinch and hold the photo’s bottom right." : "松开，在照片右下角捏住片刻。";
-        case PhoneAlignmentStatus::RetryTopRight:
-            return english ? "Try the top right again. Use the opposite end of the photo’s top edge." : "请在照片上边缘另一端重新捏住右上角。";
-        case PhoneAlignmentStatus::RetryBottomRight:
-            return english ? "Try the bottom right again, directly below the top right." : "请在右上角正下方重新捏住照片右下角。";
         case PhoneAlignmentStatus::NeedDisplayTopLeft:
-            return english ? "Hold the phone in your left hand, or set it down and move that hand away. Pinch the top left of its black display area." :
-                             "左手托住手机，或放稳并移开左手。捏住黑底显示区左上角。";
+            return english ? "Pinch and hold marker ① at the top left." : "在标记 ① 左上角捏住";
+        case PhoneAlignmentStatus::NeedTopRight:
         case PhoneAlignmentStatus::NeedDisplayTopRight:
-            return english ? "Release, then hold the top right of the display area, including its black bars." :
-                             "松开，捏住黑底显示区的右上角，包含留黑边。";
+            return english ? "Pinch and hold marker ② at the top right." : "在标记 ② 右上角捏住";
+        case PhoneAlignmentStatus::NeedBottomRight:
         case PhoneAlignmentStatus::NeedDisplayBottomRight:
-            return english ? "Release, then hold the bottom right of the display area, above any browser toolbar." :
-                             "松开，捏住黑底显示区的右下角，避开浏览器工具栏。";
+            return english ? "Pinch and hold marker ③ at the bottom right." : "在标记 ③ 右下角捏住";
+        case PhoneAlignmentStatus::RetryTopRight:
         case PhoneAlignmentStatus::RetryDisplayTopRight:
-            return english ? "Try the opposite end of the display area’s top edge." : "请重新捏住黑底显示区右上角，与左上角分开。";
+            return english ? "Release and retry marker ② at the top right." : "松开，再对准标记 ② 右上角捏住";
+        case PhoneAlignmentStatus::RetryBottomRight:
         case PhoneAlignmentStatus::RetryDisplayBottomRight:
-            return english ? "Try the display area’s bottom right, directly below its top right." :
-                             "请在右上角正下方重新捏住黑底显示区右下角。";
+            return english ? "Release and retry marker ③ directly below ②." : "松开，在 ② 正下方的标记 ③ 再捏一次";
         case PhoneAlignmentStatus::RightHandLost:
-            return english ? "Show your open right hand to the headset." : "让头显看到张开的右手。";
+            return english ? "Show your open right hand so the headset can see your fingertips." :
+                             "张开右手，让头显看到拇指和食指";
         case PhoneAlignmentStatus::SupportHandLost:
-            return english ? "Bring your phone-holding left hand back into view. Realign if your grip changed." :
-                             "让托手机的左手回到视野中。换过握姿请重新对齐。";
+            return english ? "Bring the left hand holding the phone back into view." : "让托手机的左手回到视野中";
         case PhoneAlignmentStatus::ReadyHandHeld:
-            return english ? "Look at the photo and pinch beside it. Realign after changing your grip." :
-                             "看向照片，在它旁边捏取。换握姿后请重新对齐。";
         case PhoneAlignmentStatus::ReadyFixed:
-            return english ? "Keep the phone still. Look at the photo and pinch beside it. Realign after moving the phone." :
-                             "保持手机不动。看向照片，在它旁边捏取。移动手机后请重新对齐。";
+            return english ? "Look at the frame and pinch beside it." : "看向相框，在旁边捏起";
     }
     return "";
+}
+
+std::string phoneAlignmentGuide(const PhoneAlignmentFrame& frame, bool pinching) {
+    const int accepted = frame.acceptedCorners;
+    const int step = std::min(accepted + 1, 3);
+    const std::string prefix = "对齐 " + std::to_string(step) + "/3 · ";
+    const char* cue = phoneAlignmentHint(frame.status);
+    if (frame.status == PhoneAlignmentStatus::RightHandLost || frame.status == PhoneAlignmentStatus::SupportHandLost)
+        return (frame.calibrated ? std::string("已对齐 · ") : prefix) + cue;
+    if (frame.measuringCorner) {
+        const int progress = std::min(75, static_cast<int>(frame.holdProgress * 4) * 25);
+        return prefix + "保持捏住 " + std::to_string(progress) + "%";
+    }
+    const bool retry = frame.status == PhoneAlignmentStatus::RetryTopRight ||
+        frame.status == PhoneAlignmentStatus::RetryBottomRight || frame.status == PhoneAlignmentStatus::RetryDisplayTopRight ||
+        frame.status == PhoneAlignmentStatus::RetryDisplayBottomRight;
+    if (pinching && frame.consumesSelect && !retry) {
+        static const char* const release[] = {"先张开右手，再对准标记 ①", "已对齐 ①，松开右手",
+                                              "已对齐 ②，松开右手", "已对齐 ③，松开右手"};
+        return prefix + release[accepted];
+    }
+    return (frame.calibrated ? std::string("已对齐 · ") : prefix) + cue;
 }
 
 }  // namespace portal

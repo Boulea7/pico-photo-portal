@@ -43,7 +43,6 @@ export async function joinPhone(page, { url, code }) {
   await page.fill('#pair-code', code);
   await page.click('#connect');
   await page.waitForSelector('#open-pair[data-status=online]', { timeout: 18000 });
-  await page.waitForFunction(() => document.querySelector('#photo').naturalWidth > 0);
 }
 
 export async function album(page) {

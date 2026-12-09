@@ -20,7 +20,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 HERE = Path(__file__).resolve().parent
@@ -133,16 +133,18 @@ class Replay:
             raise RuntimeError(f'Native renderer failed during {parts[0]}: {response}')
         return response
 
-    def frame(self, t, *, head=0, grab=None, hand=None, pinch=False, passthrough=True, aim=False):
+    def frame(self, t, *, head=0, grab=None, hand=None, pinch=False, passthrough=True, aim=False, yaw=0,
+              synthetic_handset=False, palm=None):
         self.command('frame', round(t, 6), head, int(passthrough), int(grab is not None),
-                     *(grab or (0, 0, 0)), int(hand is not None), *(hand or (0, 0, 0)), int(pinch), int(aim))
+                     *(grab or (0, 0, 0)), int(hand is not None), *(hand or (0, 0, 0)), int(pinch), int(aim), yaw,
+                     int(synthetic_handset), int(palm is not None), *(palm or (0, 0, 0)))
 
     def optical(self, t, point, *, pinch=False, **kwargs):
         palm = (point[0]+.017, point[1]-.076, point[2]+.011)
         self.frame(t, grab=point, hand=palm, pinch=pinch, **kwargs)
 
-    def eye(self, head=0, side=0):
-        self.command('eye', head + side*IPD/2, side*EYE_OFFSET)
+    def eye(self, head=0, side=0, *, depth_covered=False):
+        self.command('eye', head + side*IPD/2, side*EYE_OFFSET, int(depth_covered))
         buf = np.fromfile(self.folder / 'eye.rgba', dtype=np.uint8)
         return buf.reshape(H, W, 4)[::-1].copy()
 
@@ -171,6 +173,314 @@ def calibrate(r):
         r.optical(t+.36, corner)
     if r.events():
         raise AssertionError('A calibration pinch started a scene')
+
+
+def photo_handoff(r, folder):
+    calibrate(r)
+    a, b = 702, 703
+    r.command('offer', a, 64, 48, 243, 22, 18)
+    r.optical(1.55, PHONE)
+    r.optical(1.60, PHONE, pinch=True)
+    if r.events() != [f'lift,1,{a}']:
+        raise AssertionError('Initial pinch did not pick up photo A')
+
+    # B has another color and aspect. A delayed staged echo and a new offer
+    # cannot replace the photo that is still moving with the user's hand.
+    r.command('offer', b, 48, 64, 26, 230, 6)
+    r.command('phase', 0, 0, a)
+    r.command('phase', 0, 0, b)
+    r.optical(1.9, HELD_A, pinch=True)
+    held = r.eye()
+    if colored(held, True).sum() < 30:
+        raise AssertionError('The held photo lost its original red pixels when B arrived')
+    r.optical(2.2, HELD_B, pinch=True)
+    r.optical(2.3, HELD_B)
+    events = r.events()
+    if not events or events[-1] != f'place,2,{a}' or set(events[:-1]) != {f'move,1,{a}'}:
+        raise AssertionError(f'Release after B arrived did not place A: {events}')
+
+    # Both the local recovery and the original reconstruction can finish after
+    # supersession. The original cloud takes precedence without restarting the reveal.
+    r.command('fallback', a)
+    r.frame(2.4)
+    r.frame(4.4)
+    recovery = r.eye()
+    rgb = recovery[:,:,:3].astype('int16')
+    magenta = visible(recovery) & (rgb[:,:,0]>2*rgb[:,:,1]) & (rgb[:,:,2]>2*rgb[:,:,1])
+    if magenta.sum()<1000:
+        raise AssertionError('The recovery cloud never appeared at the original placement')
+    r.command('splats', a)
+    r.frame(4.5)
+    original = r.eye()
+    if not all(colored(original, near).sum() > 100 for near in (True, False)):
+        raise AssertionError('The original geometry restarted the completed reveal')
+    r.command('fallback', a)
+    r.frame(4.6)
+    placed = r.eye()
+    red, cyan = (int(colored(placed, near).sum()) for near in (True, False))
+    if min(red, cyan) < 100:
+        raise AssertionError(f'Placed A lost late near/far geometry: {red}, {cyan}')
+    save_raw(folder, 'handoff-placed-A', placed)
+
+    r.frame(4.7, head=.14, yaw=.8)
+    r.frame(4.8)
+    r.optical(4.9, (.40, .28, -.38))
+    r.optical(4.95, (.40, .28, -.38), pinch=True)
+    r.frame(5.0)
+    stable = r.eye()
+    changed_pixels = int((np.abs(placed.astype('int16')-stable.astype('int16')).max(axis=2)>2).sum())
+    if r.events() or changed_pixels > int(visible(placed).sum()*.01):
+        raise AssertionError(f'Looking back or pinching away from the phone moved placed A: {changed_pixels}')
+
+    r.optical(5.1, PHONE)
+    r.optical(5.15, PHONE, pinch=True)
+    if r.events() != [f'lift,1,{b}']:
+        raise AssertionError('The next intentional phone pinch did not pick up B')
+    r.optical(5.4, HELD_B, pinch=True)
+    r.optical(5.5, HELD_B)
+    if r.events() != [f'move,1,{b}', f'place,2,{b}']:
+        raise AssertionError('The second release did not place B')
+    r.frame(8)
+    placed_b = r.eye()
+    rgb = placed_b[:,:,:3].astype('int16')
+    green = visible(placed_b) & (rgb[:,:,1]>2*rgb[:,:,0]) & (rgb[:,:,1]>2*rgb[:,:,2])
+    if green.sum()<1000 or colored(placed_b, False).sum():
+        raise AssertionError(f'Second placement green pixels: {green.sum()}, residual cyan: {colored(placed_b, False).sum()}')
+    save_raw(folder, 'handoff-placed-B', placed_b)
+    replay_and_phone_swipe(r, b)
+    return dict(placed_A_red_pixels=red, placed_A_cyan_pixels=cyan, restored_view_changed_pixels=changed_pixels,
+                placed_B_green_pixels=int(green.sum()), recovered_A_pixels=int(magenta.sum()))
+
+
+def replay_and_phone_swipe(r, b):
+    r.optical(8.1, PHONE)
+    r.optical(8.15, PHONE, pinch=True)
+    if r.events() != [f'replay,0,{b}', f'lift,1,{b}']:
+        raise AssertionError('A placed photo without a replacement could not be picked up again')
+    r.optical(8.2, PHONE)
+    if r.events() != [f'place,2,{b}']:
+        raise AssertionError('The replay did not end with a second placement')
+    r.command('phase', 0, 0, b)
+    r.frame(8.3)
+    r.command('phase', 1, .3, b)
+    r.frame(8.4)
+    c = b+1
+    r.command('offer', c, 64, 48, 32, 10, 242)
+    r.frame(8.5)
+    r.frame(11)
+    if visible(r.eye()).sum()<1000:
+        raise AssertionError('A replaced phone swipe left its room scene stuck in the hand')
+    r.command('phase', 1, .1, c)
+    r.frame(11.1)
+    r.command('phase', 2, 1, c)
+    r.frame(11.2)
+    r.frame(13.5)
+    placed = r.eye()
+    rgb = placed[:,:,:3].astype('int16')
+    blue = visible(placed) & (rgb[:,:,2]>2*rgb[:,:,0]) & (rgb[:,:,2]>2*rgb[:,:,1])
+    if blue.sum()<1000:
+        raise AssertionError('A new swipe on the handset did not place its chosen photo')
+    r.command('clear', c+1)
+    r.frame(14)
+    if visible(r.eye()).sum()>500:
+        raise AssertionError('An explicit disconnect did not clear the room')
+
+
+def fixed_display_alignment(r):
+    def guide():
+        return r.command('guide', prefix='guide').removeprefix('guide').strip()
+
+    r.command('carrier', 701, 0)
+    r.command('align', 0)
+    r.frame(.01)
+    if '离线样片' not in guide() or visible(r.eye()).sum()<20:
+        raise AssertionError('Ordinary offline entry must display and label the fixed exhibit')
+    r.command('align', 1)
+    r.frame(.03)
+    missing = guide()
+    if '1/3' not in missing or '张开右手' not in missing:
+        raise AssertionError(f'Initial guide without tracked hands: {missing}')
+
+    # A diagnostic texture with the production HUD aspect makes its location
+    # and readability measurable against an eye fully covered by room depth.
+    (r.folder/'guide.rgba').write_bytes(Image.new('RGBA', (1200, 480), (211, 38, 228, 255)).tobytes())
+    r.command('guide-image', 1200, 480)
+    r.frame(.05)
+    hud_counts = []
+    for side in (-1, 1):
+        hud = r.eye(side=side)
+        covered = r.eye(side=side, depth_covered=True)
+        mask=visible(hud)
+        if not np.array_equal(hud, covered) or mask.sum()<2000 or center(mask)[1]>=H/2:
+            raise AssertionError('The calibration card must be visible above center in both eyes despite near depth')
+        hud_counts.append(int(mask.sum()))
+
+    x, y, z = PHONE
+    corners = [(x-.09,y+.06,z), (x+.09,y+.06,z), (x+.09,y-.06,z)]
+    prompts = []
+    for step, point in enumerate(corners):
+        t=.1+.45*step
+        r.optical(t, point)
+        prompts.append(guide())
+        if f'{step+1}/3' not in prompts[-1] or '①②③'[step] not in prompts[-1]:
+            raise AssertionError(f'Missing registered marker prompt: {prompts[-1]}')
+        r.optical(t+.03, point, pinch=True)
+        r.optical(t+.17, point, pinch=True)
+        if '50%' not in guide():
+            raise AssertionError('The card did not show a stable pinch progressing')
+        r.optical(t+.30, point, pinch=True)
+        ack = guide()
+        if f'已对齐 {"①②③"[step]}' not in ack or '松开右手' not in ack:
+            raise AssertionError(f'Missing corner confirmation: {ack}')
+        if step==2:
+            r.optical(t+.37, point)
+            if '看向相框，在旁边捏起' not in guide():
+                raise AssertionError('The aligned card did not show the next pickup action')
+    if r.events():
+        raise AssertionError('A calibration pinch also triggered a scene pickup')
+
+    beside=(x+.15,y,z+.01)
+    r.optical(1.53, beside, aim=True)
+    r.optical(1.59, beside, aim=True, pinch=True)
+    if r.events()!=['lift,1,701']:
+        raise AssertionError('A 3:2, 18 cm wide local photo could not be picked up from beside its fixed display')
+    r.optical(1.75, HELD_B, pinch=True)
+    r.optical(1.85, HELD_B)
+    if r.events()!=['move,1,701','place,2,701']:
+        raise AssertionError('The monitor pickup did not complete its room placement')
+    r.frame(6)
+    placed = r.eye()
+    r.command('align', 1)
+    r.optical(6.08, corners[0])
+    if '1/3' not in guide() or not visible(r.eye(depth_covered=True)).any():
+        raise AssertionError('Realignment did not immediately present a new card over placed content')
+    r.command('align', 0)
+    r.frame(6.16)
+    without_guide=r.eye()
+    covered_pixels=int(visible(r.eye(depth_covered=True)).sum())
+    events=r.events()
+    mask,returned=visible(placed),visible(without_guide)
+    changed=int((mask!=returned).sum())
+    if covered_pixels or events or changed>int(mask.sum()*.01) or np.linalg.norm(center(mask)-center(returned))>1:
+        raise AssertionError(f'Ordinary entry or realignment changed the room: HUD {covered_pixels}, events {events}, pixels {changed}')
+    return dict(photo='naiwa-laugh', width_m=.18, height_m=.12, marker_prompts=prompts, hud_pixels_per_eye=hud_counts)
+
+
+def gallery_palm_isolation(r):
+    left=(-.27, -.14, -.48)
+    right=(.26, -.09, -.44)
+    r.command('clear', 702)
+    (r.folder/'guide.rgba').write_bytes(bytes(4))
+    r.command('guide-image', 1, 1)
+    r.frame(7, palm=left)
+    if visible(r.eye()).any():
+        raise AssertionError('Empty MR rendered a virtual prop on the tracked palm')
+    r.command('offer', 703, 60, 40, 38, 217, 61)
+    r.frame(7.05, palm=right)
+    if visible(r.eye()).any():
+        raise AssertionError('A paired but uncalibrated photo appeared on the left palm')
+    r.command('carrier', 703, 0)
+    r.frame(7.1, palm=left)
+    exhibit = r.eye()
+    r.frame(7.15, palm=right)
+    if not visible(exhibit).any() or not np.array_equal(exhibit, r.eye()):
+        raise AssertionError('The offline exhibit moved with the tracked left palm')
+    r.command('align', 1)
+    r.frame(7.2, palm=left)
+    if visible(r.eye()).any():
+        raise AssertionError('A fixed-display alignment drew an image over the left hand')
+    r.command('align', 0)
+    r.frame(7.25, palm=left, synthetic_handset=True)
+    prop=visible(r.eye())
+    r.frame(7.3, palm=right, synthetic_handset=True)
+    shifted=visible(r.eye())
+    if min(prop.sum(),shifted.sum())<50 or abs(center(prop)[0]-center(shifted)[0])<100:
+        raise AssertionError('An explicitly synthetic replay did not retain its handset')
+    gallery=(0,-.07,-.66)
+    r.optical(7.35, gallery, palm=left)
+    r.optical(7.4, gallery, pinch=True, palm=right)
+    r.optical(7.65, HELD_B, pinch=True, palm=left)
+    r.optical(7.70, HELD_B, palm=right)
+    if r.events() != ['lift,1,703','move,1,703','place,2,703']:
+        raise AssertionError('The fixed exhibit did not support an actual pickup and placement')
+    return dict(fixed_exhibit_pixels=int(visible(exhibit).sum()), moved_palm_changed_pixels=0,
+                synthetic_prop_shift_px=round(float(abs(center(prop)[0]-center(shifted)[0])),1))
+
+
+def optical_capture_handoff(r):
+    def stage(value, generation=0, known=False):
+        r.command('capture',value,generation,*PHONE,.18 if known else 0,.12 if known else 0)
+
+    stage(1)
+    r.frame(8)
+    aiming = r.eye()
+    reticle = visible(aiming)
+    if not 1<reticle.sum()<300 or np.linalg.norm(center(reticle)-[W/2,H/2])>2:
+        raise AssertionError('Camera aim must show a head-centered reticle without the old scene')
+    r.optical(8.05, PHONE)
+    r.optical(8.10, PHONE, pinch=True)
+    if r.events():
+        raise AssertionError('The camera acquisition pinch grabbed an old gallery item')
+
+    crop=np.empty((48,72,4),dtype=np.uint8)
+    crop[:,:36]=[244,22,18,255]
+    crop[:,36:]=[14,31,247,255]
+    (r.folder/'preview.rgba').write_bytes(crop.tobytes())
+    stage(2, known=True)
+    r.command('preview',72,48)
+    r.optical(8.20, PHONE, pinch=True)
+    frozen=r.eye(depth_covered=True)
+    rgb=frozen[:,:,:3].astype('int16')
+    red=visible(frozen)&(rgb[:,:,0]>2*rgb[:,:,1])&(rgb[:,:,0]>2*rgb[:,:,2])
+    blue=visible(frozen)&(rgb[:,:,2]>2*rgb[:,:,0])&(rgb[:,:,2]>2*rgb[:,:,1])
+    if min(red.sum(),blue.sum())<500 or not center(red)[0]<center(blue)[0] or r.events():
+        raise AssertionError('Frozen review lost its crop, orientation or confirmation gate')
+    stage(1)
+    r.command('preview',0,0)
+    r.frame(8.3)
+    if not np.array_equal(r.eye(),aiming):
+        raise AssertionError('Cancelling the unconfirmed crop left private preview pixels on screen')
+
+    r.command('preview',72,48)
+    stage(3, known=True)
+    r.optical(8.4, PHONE, pinch=True)
+    stage(4,704,known=True)
+    r.optical(8.5, PHONE, pinch=True)
+    if r.events() or colored(r.eye(), True).any() or '正在载入' not in r.command('guide',prefix='guide'):
+        raise AssertionError('Ready without the confirmed generation displayed or grabbed an old asset')
+    r.command('offer',704,72,48,219,183,22)
+    r.optical(8.55,PHONE,pinch=True)
+    if r.events():
+        raise AssertionError('The held confirmation pinch also grabbed the newly arrived photo')
+    beside=(PHONE[0]+.15,PHONE[1],PHONE[2]+.01)
+    r.optical(8.6,beside,aim=True)
+    r.optical(8.65,beside,pinch=True,aim=True)
+    r.optical(8.9,HELD_B,pinch=True)
+    r.optical(8.95,HELD_B)
+    if r.events()!=['lift,1,704','move,1,704','place,2,704']:
+        raise AssertionError('A deliberate post-confirmation pinch could not place the matched screen image')
+    r.frame(12)
+    rgb=r.eye()[:,:,:3].astype('int16')
+    yellow=(rgb[:,:,0]>2*rgb[:,:,2])&(rgb[:,:,1]>2*rgb[:,:,2])
+    if yellow.sum()<1000:
+        raise AssertionError('The placed optical image has the wrong content')
+    stage(4,704,known=False)
+    r.frame(12.1)
+    if '定位' not in r.command('guide',prefix='guide') or visible(r.eye()).sum()>300:
+        raise AssertionError('Lost tracking substituted an unregistered source pose')
+
+    # An older gallery generation can be re-opened without late camera data
+    # reviving the closed optical source.
+    stage(0)
+    r.command('begin-source',701,0)
+    r.command('offer',701,64,48,240,25,17)
+    r.command('carrier',701,0)
+    r.command('offer',704,64,48,12,232,21)
+    r.frame(12.2)
+    if colored(r.eye(),True).sum()<1000:
+        raise AssertionError('Reopening the older gallery generation lost its selected photo')
+    return dict(aim_reticle_pixels=int(reticle.sum()), frozen_red_pixels=int(red.sum()),
+                frozen_blue_pixels=int(blue.sum()), confirmed_placement_pixels=int(yellow.sum()))
 
 
 def srgb_to_linear(rgb):
@@ -399,16 +709,16 @@ def occlusion(r, folder, baseline, left, right, target):
 def measure(r, folder, control):
     calibrate(r)
     stats = grab_sequence(r, folder)
-    release_frames = []
-    for dt in (.05, .25, .62, .80, 1.22, 1.90):
+    release_frames = {}
+    for dt in (.05, .25, .50, .62, .70, .80, 1.22, 1.90):
         r.frame(RELEASE+dt)
         frame = r.eye()
         save_raw(folder, f'release-{dt:.2f}', frame)
-        release_frames.append(frame)
-    early, before = release_frames[2], release_frames[-1]
+        release_frames[dt] = frame
+    early, before = release_frames[.62], release_frames[1.90]
     stats['release'] = {'local_event': stats['release'],
-                        'visible_pixels': [int(visible(a).sum()) for a in release_frames],
-                        'offsets_s': [.05, .25, .62, .80, 1.22, 1.90]}
+                        'visible_pixels': [int(visible(a).sum()) for a in release_frames.values()],
+                        'offsets_s': list(release_frames)}
     left, right = eye_pair(r, folder, 'placed')
     r.frame(6.25, head=.12)
     shifted = r.eye(.12)
@@ -482,17 +792,27 @@ def tagged_reveal(r, folder):
     r.optical(RELEASE, HELD_B)
     if r.events() != ['lift,1,701', 'move,1,701', 'place,2,701']:
         raise AssertionError('Depth-tagged input did not reach its placed state')
-    frames, layers = [], []
-    for dt in (.62, 1.9):
+    frames, layers = {}, []
+    for dt in (.50, .62, .70, 1.30, 1.90):
         r.frame(RELEASE + dt)
         im = r.eye()
-        frames.append(im)
+        frames[dt] = im
+        # Count pixels with a solid 5x5 neighborhood to exclude isolated splats.
+        patch_alpha = Image.fromarray(im[:,:,3]).filter(ImageFilter.MinFilter(5))
         layers.append({'offset_s': dt, 'near_red_pixels': int(colored(im, True).sum()),
-                       'far_cyan_pixels': int(colored(im, False).sum())})
-    panel(frames, ['Diagnostic depth colors  /  release +0.62 s',
-                   'Red = nearest 15%; cyan = farthest 15%  /  +1.90 s']).save(
+                       'far_cyan_pixels': int(colored(im, False).sum()),
+                       'solid_patch_pixels': int((np.asarray(patch_alpha) >= 192).sum())})
+    # Both poses have finished expanding. Read the same far-background pixels
+    # to measure how much of the room can still show through while they fade in.
+    full = frames[1.90]
+    far = colored(full, False) & (full[:,:,3] >= 192)
+    far_opacity = {f'{dt:.2f}': float(frames[dt][:,:,3][far].mean() / 255) if far.any() else 0.
+                   for dt in (1.30, 1.90)}
+    stages = (.50, .70, 1.30, 1.90)
+    panel([frames[dt] for dt in stages], [f'Release +{dt:.2f} s' for dt in stages]).save(
         folder / 'tagged-depth-reveal.jpg', quality=94)
-    return {'source_z_p15_p85': r.asset['recolored_depth_percentiles'], 'frames': layers}
+    return {'source_z_p15_p85': r.asset['recolored_depth_percentiles'], 'frames': layers,
+            'mean_opacity_on_final_far_pixels': far_opacity}
 
 
 def movie(r, folder):
@@ -511,19 +831,19 @@ def movie(r, folder):
         for i in range(frames):
             t, head = i/fps, 0
             if t < .55:
-                r.optical(2+t, PICKUP, passthrough=False)
+                r.optical(2+t, PICKUP, passthrough=False, synthetic_handset=True)
             elif t < 2.2:
                 k = min(1., max(0., (t-1.12)/.90))
                 k = k*k*(3-2*k)
                 point = tuple(p+(q-p)*k for p,q in zip(PICKUP, HELD_B))
-                r.optical(2+t, point, pinch=True, passthrough=False, aim=True)
+                r.optical(2+t, point, pinch=True, passthrough=False, aim=True, synthetic_handset=True)
             else:
                 if t > 3.9:
                     head = .13 * math.sin((t-3.9)/2.1 * math.tau)
-                r.frame(2+t, head=head, passthrough=False)
+                r.frame(2+t, head=head, passthrough=False, synthetic_handset=True)
                 # Releasing an optical grab requires a tracked open hand.
                 if i == math.ceil(2.2*fps):
-                    r.optical(2+t+.0001, HELD_B, passthrough=False)
+                    r.optical(2+t+.0001, HELD_B, passthrough=False, synthetic_handset=True)
             l, center_image, right = (composite(r.eye(head, s)) for s in (-1, 0, 1))
             stereo = Image.new('RGB', (2*W, H))
             stereo.paste(l, (0, 0))
@@ -591,19 +911,23 @@ def write_summary(out, report):
                       '## 从照片到世界固定', '',
                       '用稳定的三点合成捏合校准手机，再在图片右侧捏取。原生逻辑依次发出 lift、move 与 place。'
                       '先保持指尖静止观察照片移出并收拢，再改变指尖位置测粒团位移。松手成形后移动手并恢复原头位，比较完整画面。', '',
-                      '| 样片 | 抽取 +0.04 / +0.42 / +0.90 s 质心 x | 粒团跟手 dx | 成形后回到原视点的差异像素 | +0.62 s 近 / 远像素 | +1.90 s 远像素 |',
+                      '| 样片 | 抽取 +0.04 / +0.42 / +0.90 s 质心 x | 粒团跟手 dx | 成形后回到原视点的差异像素 | +0.50 / +0.70 s 连片像素 | +1.30 / +1.90 s 远景平均不透明度 |',
                       '| --- | ---: | ---: | ---: | ---: | ---: |'])
         for n, title in labels.items():
             if n not in info:
                 continue
             s = info[n]
             curve = ' / '.join(f'{p["center_xy_px"][0]:.1f}' for p in s['lift'])
-            early, late = s['diagnostic_depth_tags']['frames']
+            tags = s['diagnostic_depth_tags']
+            layers = {f['offset_s']: f for f in tags['frames']}
+            opacity = tags['mean_opacity_on_final_far_pixels']
             lines.append(f'| [{title}]({n}/tagged-depth-reveal.jpg) | {curve} | {s["held_dx_px"]:.1f} px | '
                          f'{s["stationary_changed_pixels_after_hand_and_head_return"]} | '
-                         f'{early["near_red_pixels"]:,} / {early["far_cyan_pixels"]:,} | {late["far_cyan_pixels"]:,} |')
+                         f'{layers[.50]["solid_patch_pixels"]:,} / {layers[.70]["solid_patch_pixels"]:,} | '
+                         f'{opacity["1.30"]:.0%} / {opacity["1.90"]:.0%} |')
         lines.extend(['', '揭示顺序另跑一次深度标色。临时拷贝将每张真实样片模型中最近 15% 点标红、最远 15% 标青，'
-                      '保留几何、协方差和透明度。原色双目截帧和标色诊断各自保存。',
+                      '保留几何、协方差和透明度。连片像素要求周围 5 × 5 像素的 alpha 均达到 192/255。'
+                      '远景测区取 1.90 秒时 alpha 达到 192/255 的青色像素，两帧在相同头位、场景位置和大小下取样。',
                       '', '原色 PNG 保存 glReadPixels 的原始 RGBA。像素按线性光预乘后以 sRGB 编码，JPEG 预览和视频在线性光下合成纯色底。', ''])
     if 'control' in info:
         s = info['control']['layers']
@@ -650,6 +974,27 @@ def main():
                 stats = measure(r, folder, name == 'control')
             finally:
                 r.close()
+            if name == 'control':
+                handoff = base / 'photo-handoff'
+                handoff.mkdir()
+                r = Replay(binary, env, handoff, name)
+                try:
+                    stats['photo_handoff'] = photo_handoff(r, folder)
+                    stats['checks']['held_and_placed_photo_survives_next_offer'] = True
+                finally:
+                    r.close()
+                monitor = base / 'fixed-display'
+                monitor.mkdir()
+                r = Replay(binary, env, monitor, 'naiwa-laugh')
+                try:
+                    stats['fixed_display_alignment'] = fixed_display_alignment(r)
+                    stats['checks']['offline_display_markers_hud_and_side_pickup'] = True
+                    stats['production_left_palm'] = gallery_palm_isolation(r)
+                    stats['checks']['production_left_palm_does_not_display_a_phone'] = True
+                    stats['optical_capture'] = optical_capture_handoff(r)
+                    stats['checks']['optical_crop_review_cancel_confirm_and_pickup'] = True
+                finally:
+                    r.close()
             if name != 'control':
                 tagged_dir = base / (name+'-recolored')
                 tagged_dir.mkdir()
@@ -659,9 +1004,17 @@ def main():
                 finally:
                     r.close()
                 stats['diagnostic_depth_tags'] = tagged
-                a, b = tagged['frames']
-                stats['checks']['real_geometry_near_first'] = (
-                    a['near_red_pixels'] > 100 and a['far_cyan_pixels'] == 0 and b['far_cyan_pixels'] > 100)
+                layers = {f['offset_s']: f for f in tagged['frames']}
+                full = layers[1.90]
+                stats['checks']['real_geometry_near_first'] = full['far_cyan_pixels'] > 100 and all(
+                    layers[dt]['near_red_pixels'] > 100 and layers[dt]['far_cyan_pixels'] == 0
+                    for dt in (.50, .62, .70))
+                stats['checks']['foreground_forms_continuous_patches'] = (
+                    layers[.50]['solid_patch_pixels'] > .06 * full['solid_patch_pixels'] and
+                    layers[.70]['solid_patch_pixels'] > .22 * full['solid_patch_pixels'])
+                opacity = tagged['mean_opacity_on_final_far_pixels']
+                stats['checks']['distant_background_fades_over_the_room'] = (
+                    0. < opacity['1.30'] < .85 * opacity['1.90'])
             report['samples'][name] = stats
             (folder / 'measurements.json').write_text(json.dumps(stats, indent=2) + '\n')
             print(name, stats['checks'], flush=True)

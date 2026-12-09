@@ -19,6 +19,8 @@ struct SceneJoint {
     bool tracked = false;
 };
 
+enum class OpticalCaptureStage { Off, Aiming, Frozen, Submitting, Ready };
+
 struct SceneInput {
     bool hasAim = false;
     bool headAim = false;
@@ -29,12 +31,17 @@ struct SceneInput {
     bool hasGrabPoint = false;
     float grabPoint[3] = {};
     bool handTracked = false;
+    bool syntheticHandset = false;  // Opt in only when producing an offscreen reenactment.
     bool hasSourcePoint = false;
     float sourcePoint[3] = {};
     SceneJoint joints[2][26] = {};
     PhoneHandPose phoneSupport;
     bool referenceSpaceChanged = false;
     bool worldPoseLost = false;
+    OpticalCaptureStage opticalCaptureStage = OpticalCaptureStage::Off;
+    const char* opticalCaptureGuide = nullptr;
+    PhonePlane opticalCapturePlane;
+    int64_t opticalSceneId = 0;
 };
 
 struct SceneGesture {
@@ -48,9 +55,13 @@ struct SceneGesture {
 // Rows start at the top. Depth is normalized inverse depth (255 nearest).
 void submitPhoto(int64_t sceneId, int width, int height, std::vector<uint8_t> rgba);
 void clearPhoto(int64_t sceneId);
+void beginPhotoSource(int64_t sceneId, bool physical);
 void setPhysicalSource(int64_t sceneId, bool physical);
+void setDisplayAlignment(bool enabled);
+void submitAlignmentHint(int width, int height, std::vector<uint8_t> rgba);
+void submitOpticalPreview(int width, int height, std::vector<uint8_t> rgba);
 void submitDepth(int64_t sceneId, int width, int height, std::vector<uint8_t> depth);
-void submitSplats(int64_t sceneId, std::vector<uint8_t> bytes, CameraIntrinsics camera);
+void submitSplats(int64_t sceneId, std::vector<uint8_t> bytes, CameraIntrinsics camera, bool onlyIfMissing = false);
 void submitPhase(int64_t sceneId, int phase, float x, float y, float progress);
 
 class SceneRenderer {

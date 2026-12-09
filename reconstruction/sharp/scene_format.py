@@ -32,10 +32,13 @@ def _sample_layer(indices, alpha, side, budget):
     cell = row * base_cols + np.minimum(row, extra) + col
     distance2 = (v - row - 0.5) ** 2 + (u - col - 0.5) ** 2
     priority = alpha[indices] / (1.0 + distance2)
-    order = np.lexsort((-priority, cell))
-    ordered_cells = cell[order]
-    first = np.r_[True, ordered_cells[1:] != ordered_cells[:-1]]
-    return indices[order[first]], side / math.sqrt(budget)
+    # Each cell needs one maximum. Keep source order for exact ties, as in a stable sort.
+    best = np.full(budget, -np.inf)
+    np.maximum.at(best, cell, priority)
+    tied = priority == best[cell]
+    winners = np.full(budget, len(alpha), dtype=np.intp)
+    np.minimum.at(winners, cell[tied], indices[tied])
+    return winners[winners < len(alpha)], side / math.sqrt(budget)
 
 
 def _selection(valid, alpha, budget):

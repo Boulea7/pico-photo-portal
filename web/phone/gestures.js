@@ -2,6 +2,16 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const midpoint = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
+function containedPhoto(box, photo) {
+  if (!photo.naturalWidth || !photo.naturalHeight) return null;
+  const scale = Math.min(box.width / photo.naturalWidth, box.height / photo.naturalHeight);
+  const width = photo.naturalWidth * scale;
+  const height = photo.naturalHeight * scale;
+  const left = box.left + (box.width - width) / 2;
+  const top = box.top + (box.height - height) / 2;
+  return { left, top, width, height, right: left + width, bottom: top + height };
+}
+
 export function photoGestures(stage, surface, photo, handlers) {
   const fingers = new Map();
   let first = null;
@@ -13,9 +23,9 @@ export function photoGestures(stage, surface, photo, handlers) {
   let capturedClick = false;
 
   function transform(scale, x, y) {
-    const frame = surface.getBoundingClientRect();
-    const limitX = Math.max(0, (frame.width * scale - stage.clientWidth) / 2);
-    const limitY = Math.max(0, (frame.height * scale - stage.clientHeight) / 2);
+    const image = containedPhoto(surface.getBoundingClientRect(), photo);
+    const limitX = image ? Math.max(0, (image.width * scale - stage.clientWidth) / 2) : 0;
+    const limitY = image ? Math.max(0, (image.height * scale - stage.clientHeight) / 2) : 0;
     zoom = scale;
     pan = { x: clamp(x, -limitX, limitX), y: clamp(y, -limitY, limitY) };
     photo.style.transform = "translate(" + pan.x + "px," + pan.y + "px) scale(" + zoom + ")";
@@ -24,8 +34,9 @@ export function photoGestures(stage, surface, photo, handlers) {
 
   function setZoom(newZoom, anchor, oldAnchor, originPan, originZoom) {
     // Keep the same photo pixel under the midpoint of the two fingers.
-    const cx = stage.clientWidth / 2;
-    const cy = stage.clientHeight / 2;
+    const frame = stage.getBoundingClientRect();
+    const cx = frame.left + frame.width / 2;
+    const cy = frame.top + frame.height / 2;
     const ratio = newZoom / originZoom;
     transform(newZoom, anchor.x - cx - (oldAnchor.x - cx - originPan.x) * ratio,
       anchor.y - cy - (oldAnchor.y - cy - originPan.y) * ratio);
@@ -41,10 +52,10 @@ export function photoGestures(stage, surface, photo, handlers) {
 
   function position(point) {
     const dx = point.x - first.x;
-    const dy = point.y - first.y;
+    const image = first.image;
     return {
-      x: clamp(0.5 + dx / stage.clientWidth, 0, 1),
-      y: clamp(0.5 + dy / stage.clientHeight, 0, 1),
+      x: clamp((point.x - image.left) / image.width, 0, 1),
+      y: clamp((point.y - image.top) / image.height, 0, 1),
       progress: clamp(dx / first.distance, 0, 1),
       clientX: point.x, clientY: point.y,
     };
@@ -54,16 +65,18 @@ export function photoGestures(stage, surface, photo, handlers) {
     capturedClick = false;
     if (event.button !== 0 || surface.hidden) return;
     const point = { x: event.clientX, y: event.clientY };
-    const rect = photo.getBoundingClientRect();
-    if (!fingers.size && (point.x < rect.left || point.x > rect.right ||
-        point.y < rect.top || point.y > rect.bottom)) return;
+    // An object-fit image fills its CSS box, including the bars outside the source pixels.
+    const image = containedPhoto(photo.getBoundingClientRect(), photo);
+    if (!image || !image.width || !image.height) return;
+    if (!fingers.size && (point.x < image.left || point.x > image.right ||
+        point.y < image.top || point.y > image.bottom)) return;
     capturedClick = true;
     fingers.set(event.pointerId, point);
     stage.setPointerCapture(event.pointerId);
     if (fingers.size === 1) {
       first = {
-        ...point, pan, moved: false,
-        distance: clamp(stage.clientWidth - point.x - 5, 20, Math.min(175, stage.clientWidth * 0.38)),
+        ...point, pan, image, moved: false,
+        distance: clamp(image.right - point.x - 5, 20, Math.max(20, Math.min(175, image.width * 0.38))),
       };
     } else if (fingers.size === 2) {
       if (dragging) handlers.end(false);
@@ -93,7 +106,7 @@ export function photoGestures(stage, surface, photo, handlers) {
       transform(zoom, first.pan.x + dx, first.pan.y + dy);
       return;
     }
-    if (!dragging && dx > 9 && dx > Math.abs(dy) * 0.6) dragging = handlers.begin();
+    if (!dragging && dx > 9 && dx > Math.abs(dy) * 0.6) dragging = handlers.begin(position(first));
     if (dragging) handlers.move(position(point));
   }
   stage.addEventListener("pointermove", move);
@@ -126,11 +139,12 @@ export function photoGestures(stage, surface, photo, handlers) {
   });
   // The bare black margins are also a generous target for restoring the controls.
   stage.addEventListener("click", event => {
-    if ((event.target === stage && !capturedClick) || (event.target === surface && event.detail === 0)) handlers.tap();
+    if (!capturedClick || (event.target === surface && event.detail === 0)) handlers.tap();
     capturedClick = false;
   });
   surface.addEventListener("contextmenu", event => event.preventDefault());
   window.addEventListener("blur", cancel);
+  window.addEventListener("resize", cancel);
   document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
   return {
     cancel,
@@ -145,8 +159,10 @@ export function liftedCopy(node) {
   let pixels = [];
   let width = 100;
   let height = 70;
+  let anchor;
 
-  function source(photo) {
+  function source(photo, point) {
+    anchor = point;
     image.src = photo.src;
     const ratio = photo.naturalWidth / photo.naturalHeight;
     width = Math.min(124, 96 * ratio);
@@ -178,7 +194,10 @@ export function liftedCopy(node) {
 
   function draw({ clientX, clientY, progress }) {
     node.hidden = false;
-    node.style.transform = "translate3d(" + (clientX - width / 2) + "px," + (clientY - height / 2) + "px,0)";
+    // Keep the picked pixel under the finger while the photo contracts to its centre.
+    const left = clientX - width * (0.5 + (anchor.x - 0.5) * (1 - progress));
+    const top = clientY - height * (0.5 + (anchor.y - 0.5) * (1 - progress));
+    node.style.transform = "translate3d(" + left + "px," + top + "px,0)";
     image.style.opacity = String(Math.max(0, 1 - progress * 2.2));
     image.style.transform = "scale(" + (1 - progress * 0.8) + ")";
     if (!context) return;

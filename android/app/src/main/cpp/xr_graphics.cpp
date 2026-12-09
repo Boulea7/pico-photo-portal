@@ -107,7 +107,7 @@ void Graphics::createEyes(XrInstance instance, XrSystemId system, XrSession sess
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
 }
 
-bool Graphics::drawEye(size_t index, const XrView& view, bool transparent, SceneRenderer& renderer,
+bool Graphics::drawEye(size_t index, const XrView& view, SceneRenderer& renderer,
                        EnvironmentDepth* environment, XrCompositionLayerProjectionView& layer) {
     Eye& eye = eyes_[index];
     uint32_t image = 0;
@@ -128,8 +128,7 @@ bool Graphics::drawEye(size_t index, const XrView& view, bool transparent, Scene
     glDepthMask(GL_TRUE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearDepthf(1.f);
-    if (transparent) glClearColor(0, 0, 0, 0);
-    else glClearColor(.025f, .035f, .045f, 1.f);
+    glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     const Matrix eyeView = viewMatrix(view.pose);
     const Matrix projection = projectionMatrix(view.fov);

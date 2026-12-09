@@ -2,6 +2,16 @@
 
 namespace portal::scene {
 
+// Give close surfaces a short fade at the start and the distant background
+// a longer fade at the end. Both passes use the depth of the photographed surface.
+#define PORTAL_DEPTH_REVEAL_GLSL R"(
+float depthReveal(float rank,float progress) {
+    float depth2=rank*rank;
+    float start=.70*depth2*depth2;
+    return smoothstep(start,start+mix(.12,.28,rank),progress);
+}
+)"
+
 // Project the cropped OpenCV source Gaussians through the actual asymmetric eye
 // projection. Derivatives of clip.xy/clip.w handle both stereo frusta and zoom.
 constexpr const char* kSplatVertex = R"(#version 300 es
@@ -20,6 +30,7 @@ vec4 dataAt(int i) {
 vec3 linearSRGB(vec3 v) {
     return mix(v/12.92, pow((v+.055)/1.055,vec3(2.4)), step(vec3(.04045),v));
 }
+)" PORTAL_DEPTH_REVEAL_GLSL R"(
 void main() {
     int i = int(instanceId)*3;
     vec4 p=dataAt(i), s=dataAt(i+1), t=dataAt(i+2);
@@ -31,7 +42,7 @@ void main() {
     gl_Position=vec4(2.,2.,2.,1.);
     if (clip.w < .025 || abs(clip.z)>clip.w) return;
     float rank=floor(t.w/1024.)/1023., edge=mod(t.w,1024.)/1023.;
-    float reveal=smoothstep(rank*.68,rank*.68+.30,uReveal);
+    float reveal=depthReveal(rank,uReveal);
     float opacity=mod(s.w,256.)/255.*uAlpha*reveal*edge;
     if (opacity < .003) return;
     vec2 ndc=clip.xy/clip.w;
@@ -110,6 +121,7 @@ in vec2 vUV;
 in float vNear;
 in float vEdge;
 out vec4 outColor;
+)" PORTAL_DEPTH_REVEAL_GLSL R"(
 void main() {
     vec4 col=texture(uPhoto,vUV);
     float alpha=uAlpha*col.a;
@@ -119,13 +131,15 @@ void main() {
         col=vec4(.006,.007,.009,1.);
         alpha=uAlpha*(1.-smoothstep(-.006,.002,sdf));
     } else if (uMode==1) {
-        float rank=(uHasDepth==1 ? 1.-vNear : .34);
-        alpha*=smoothstep(rank*.64,rank*.64+.33,uReveal);
+        // A pending flat photo has no measured depth to drive the reveal.
+        alpha*=uHasDepth==1 ? depthReveal(1.-vNear,uReveal) : smoothstep(.2176,.5476,uReveal);
         alpha*=vEdge;
     }
     if (alpha<.003) discard;
     outColor=vec4(col.rgb*alpha,alpha);
 })";
+
+#undef PORTAL_DEPTH_REVEAL_GLSL
 
 // The pinch carries a small, fuzzy clump of real source colors before release.
 // When the model has arrived the samples use its stored SHARP RGB directly.

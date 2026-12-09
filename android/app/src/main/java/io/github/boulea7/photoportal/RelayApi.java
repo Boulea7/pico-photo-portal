@@ -1,5 +1,7 @@
 package io.github.boulea7.photoportal;
 
+import android.net.Network;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -117,6 +119,10 @@ final class RelayApi {
     static JSONObject json(String method, String url, String token, JSONObject data) throws IOException, JSONException {
         byte[] bytes = data == null ? null : data.toString().getBytes(StandardCharsets.UTF_8);
         HttpURLConnection connection = open(method, url, token, "application/json", bytes);
+        return readJson(connection);
+    }
+
+    private static JSONObject readJson(HttpURLConnection connection) throws IOException, JSONException {
         try (InputStream input = checked(connection)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             copy(input, out, JSON_LIMIT);
@@ -127,13 +133,29 @@ final class RelayApi {
     }
 
     static void upload(Session session, byte[] jpeg) throws IOException {
-        if (jpeg.length > PHOTO_LIMIT) throw new IOException("照片超过 12 MiB");
-        HttpURLConnection connection = open("POST", session.path("/photo"), session.phoneToken, "image/jpeg", jpeg);
+        HttpURLConnection connection = uploadRequest(null, session.origin, session.id, session.phoneToken, "image/jpeg", jpeg);
         try (InputStream ignored = checked(connection)) {
-            // The poller receives the committed photo ID, including when the response arrives late.
-        } finally {
-            connection.disconnect();
+            // Existing headset callers receive the committed photo ID through their event poll.
+        } finally { connection.disconnect(); }
+    }
+
+    static JSONObject upload(String origin, String id, String phoneToken, String mime, byte[] bytes) throws IOException, JSONException {
+        return upload(null, origin, id, phoneToken, mime, bytes);
+    }
+
+    static JSONObject upload(Network network, String origin, String id, String phoneToken, String mime, byte[] bytes)
+            throws IOException, JSONException {
+        return readJson(uploadRequest(network, origin, id, phoneToken, mime, bytes));
+    }
+
+    private static HttpURLConnection uploadRequest(Network network, String origin, String id, String phoneToken,
+                                                   String mime, byte[] bytes) throws IOException {
+        if (bytes.length > PHOTO_LIMIT) throw new IOException("照片超过 12 MiB");
+        if (!("image/jpeg".equals(mime) || "image/png".equals(mime) || "image/webp".equals(mime))) {
+            throw new IOException("不支持的照片格式");
         }
+        String path = origin(origin) + "/api/sessions/" + id(id) + "/photo";
+        return open(network, "POST", path, phoneToken, mime, bytes);
     }
 
     static void download(Session session, String path, File target, int limit) throws IOException {
@@ -157,7 +179,13 @@ final class RelayApi {
     }
 
     private static HttpURLConnection open(String method, String url, String token, String type, byte[] bytes) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection(Proxy.NO_PROXY);
+        return open(null, method, url, token, type, bytes);
+    }
+
+    private static HttpURLConnection open(Network network, String method, String url, String token, String type, byte[] bytes) throws IOException {
+        URL endpoint = new URL(url);
+        HttpURLConnection connection = (HttpURLConnection) (network == null ? endpoint.openConnection(Proxy.NO_PROXY)
+                : network.openConnection(endpoint, Proxy.NO_PROXY));
         connection.setInstanceFollowRedirects(false);
         connection.setUseCaches(false);
         connection.setConnectTimeout(5500);

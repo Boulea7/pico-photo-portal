@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="PortalTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#10262B</item>
-        <item name="android:colorAccent">#A2DCD9</item>
-        <item name="android:statusBarColor">#10262B</item>
-        <item name="android:navigationBarColor">#10262B</item>
+    <style name="PortalTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowBackground">#E8EEF0</item>
+        <item name="android:colorAccent">#3C5664</item>
+        <item name="android:statusBarColor">#E8EEF0</item>
+        <item name="android:navigationBarColor">#E8EEF0</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>

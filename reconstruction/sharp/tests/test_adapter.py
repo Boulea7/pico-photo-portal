@@ -20,7 +20,7 @@ import torch
 ADAPTER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADAPTER))
 from generate import read_photo, save_directory
-from scene_format import pack_scene, write_frame
+from scene_format import _sample_layer, pack_scene, write_frame
 
 
 def fixture(side=4):
@@ -120,6 +120,13 @@ class ResearchAdapterTests(unittest.TestCase):
         self.assertEqual(sorted(records["position"][:, 2]), [1.0] * 4 + [2.0] * 4)
         np.testing.assert_allclose(records["scale"][:, 0], 0.6)
         np.testing.assert_allclose(records["scale"][:, 2], 0.01)
+
+    def test_sparse_cells_keep_the_first_equal_priority_sample(self):
+        indices = np.arange(64)
+        occupied = indices[(indices % 8 < 4) | (indices // 8 >= 4)]
+        chosen, widening = _sample_layer(occupied, np.ones(64, dtype=np.float32), 8, 4)
+        np.testing.assert_array_equal(chosen, [9, 41, 45])
+        self.assertEqual(widening, 4)
 
     def test_removes_invalid_or_transparent_rows(self):
         self.gaussians.mean_vectors[0, 0, 2] = -1

@@ -12,6 +12,21 @@
 
 四段环境配乐与抓取、放开两种提示音由项目代码合成。渲染器用固定随机种子、谐波、包络与滤波噪声生成采样，随后以 AAC 编码。项目未为原创音频单独指定公开许可。[声音制作记录](audio/README.md)
 
+## 奶蛙大笑演示
+
+演示输入以公开表情图《奶蛙仰头捧腹大笑》为角色参考，由 OpenAI ImageGen 扩绘周围场景。原图出自 WencueCryforme/NaiWa-Universe 的「奶蛙爆笑合集」，尺寸为 1200 × 1800，SHA-256 为 `1f77ea64239a4ecdcad7d6de30be9019123f7c1642f65d67182bee3f4a00ba9e`。[固定版本原图](https://github.com/WencueCryforme/NaiWa-Universe/blob/b717bc9980922b649815f4626c2f2b7949172d70/dist/meme/奶蛙爆笑合集/奶蛙仰头捧腹大笑.jpg) · [同系列大笑动图](https://github.com/WencueCryforme/NaiWa-Universe/blob/b717bc9980922b649815f4626c2f2b7949172d70/dist/meme/奶蛙爆笑合集/奶蛙捧腹大笑.gif)
+
+上游采用 MIT 许可，版权通知署名为 Copyright (c) 2026 JularDepick。奶蛙图库也将这张图片逐件登记为 MIT。该许可覆盖上游可授权的二创内容，原角色的权利归各自权利人。[随附许可全文](docs/media/naiwa.LICENSE.txt) · [上游角色说明](https://github.com/WencueCryforme/NaiWa-Universe/blob/b717bc9980922b649815f4626c2f2b7949172d70/COPYRIGHT) · [图库单件记录](https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/ebfa08985edda8dd6b54ebdc2119d99ea868354d/laugh-gallery/奶蛙-仰头捧腹大笑.jpg.txt)
+
+## 奶蛙图库
+
+「奶蛙端上热饭」和「山谷里的巨型奶蛙」使用 Nailong-Studio/NaiWa-Wallpaper 的两张场景图。上游在每张图片的配套说明中注明自制及 MIT 许可，版权通知署名为 Copyright (c) 2026 Morningstar202604。图库使用这些图片及其单图重建的高斯场景。[随附许可全文](docs/media/naiwa-art.LICENSE.txt)
+
+| 内置场景 | 原图与逐件许可 |
+| --- | --- |
+| 奶蛙端上热饭 | 围裙奶蛙站在两侧灶台之间，端着一碗冒热气的米饭。原图为 1536 × 2752。[固定版本原图](https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/ebfa08985edda8dd6b54ebdc2119d99ea868354d/art/奶蛙-艺术-06.png) · [逐件说明](https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/ebfa08985edda8dd6b54ebdc2119d99ea868354d/art/奶蛙-艺术-06.png.txt) |
+| 山谷里的巨型奶蛙 | 前景是花草和岩石，山路通向云中的巨型奶蛙。原图为 3072 × 5504。[固定版本原图](https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/ebfa08985edda8dd6b54ebdc2119d99ea868354d/art/奶蛙-艺术-25.jpg) · [逐件说明](https://github.com/Nailong-Studio/NaiWa-Wallpaper/blob/ebfa08985edda8dd6b54ebdc2119d99ea868354d/art/奶蛙-艺术-25.jpg.txt) |
+
 ## Apple SHARP 研究适配器
 
 `reconstruction/sharp/` 为单独运行的研究适配器。安装脚本从 Apple 的固定提交获取源代码，研究者另行提供检查点。Apple 的代码许可允许按其条款使用、修改和再分发源码或二进制。完整、原样再分发 Apple 软件时须保留许可通知和免责声明。上游还单列了各子组件的许可。版权归 Apple Inc.（2025 年）。[代码许可](https://github.com/apple-aiml-research/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/LICENSE) · [第三方声明](https://github.com/apple-aiml-research/ml-sharp/blob/aed6527499ef91cba3b54c18d49a870f25947190/ACKNOWLEDGEMENTS)

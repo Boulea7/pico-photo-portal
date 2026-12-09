@@ -3,6 +3,12 @@ import {clamp, smooth, STRIDE} from './scene.js';
 
 const kernel = Float32Array.from({length: 256}, (_, i) => Math.exp(-5 * i / 255));
 
+function visibility(phase, progress) {
+  const depth2 = phase * phase;
+  const start = 0.70 * depth2 * depth2;
+  return smooth(start, start + 0.12 + 0.16 * phase, progress);
+}
+
 function quadratic(data, k, a, b) {
   return data[k + 4] * a[0] * b[0] + data[k + 7] * a[1] * b[1] + data[k + 9] * a[2] * b[2]
     + data[k + 5] * (a[0] * b[1] + a[1] * b[0]) + data[k + 6] * (a[0] * b[2] + a[2] * b[0])
@@ -65,8 +71,8 @@ export class CanvasBackend {
       const inflation = original ** 2 * Math.min(16, scene.decimation ?? 1);
       const jx = [0,0,0], jy = [0,0,0];
       for (let s = 0; s < order.count; s++) {
-        const k = order.order[s] * STRIDE, start = data[k + 3] * 0.8;
-        const alpha = (data[k + 15] % 256) / 255 * p.opacity * (1 - mesh) * smooth(start, start + 0.2, p.reveal)
+        const k = order.order[s] * STRIDE;
+        const alpha = (data[k + 15] % 256) / 255 * p.opacity * (1 - mesh) * visibility(data[k + 3], p.reveal)
           * (1 - p.edgeFade * original * (1 - data[k + 10]));
         if (alpha < 0.003) continue;
         const clip = point(matrix, data[k]*original + data[k+12]*orb, data[k+1]*original + data[k+13]*orb,
@@ -133,10 +139,10 @@ export class CanvasBackend {
         if (Math.min(la,lb,lc)<0) continue;
         const depth=1/(la*a[2]+lb*b[2]+lc*c[2]);
         const u=(la*a[3]+lb*b[3]+lc*c[3])*depth, v=(la*a[4]+lb*b[4]+lc*c[4])*depth;
-        const start=(la*a[5]+lb*b[5]+lc*c[5])*depth*0.8;
+        const phase=(la*a[5]+lb*b[5]+lc*c[5])*depth;
         const edge=(la*a[7]+lb*b[7]+lc*c[7])*depth;
         const index=(Math.round(clamp(v)*(tex.height-1))*tex.width+Math.round(clamp(u)*(tex.width-1)))*4;
-        const alpha=tex.data[index+3]/255*opacity*p.opacity*(1-p.edgeFade*(1-edge))*smooth(start,start+0.2,p.reveal);
+        const alpha=tex.data[index+3]/255*opacity*p.opacity*(1-p.edgeFade*(1-edge))*visibility(phase,p.reveal);
         shade(output,(y*w+x)*4,tex.data[index],tex.data[index+1],tex.data[index+2],alpha);
       }
     }

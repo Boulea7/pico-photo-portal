@@ -5,7 +5,9 @@ const common = `
 uniform mat4 uViewModel, uProjection;
 uniform vec4 uEffect;  // opacity, edge fade, gathered fraction, depth reveal
 float visibility(float phase) {
-  return smoothstep(0.80 * phase, 0.80 * phase + 0.20, uEffect.w);
+  float depth2 = phase * phase;
+  float start = 0.70 * depth2 * depth2;
+  return smoothstep(start, start + mix(0.12, 0.28, phase), uEffect.w);
 }`;
 
 const splatVertex = `#version 300 es

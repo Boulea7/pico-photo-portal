@@ -13,6 +13,8 @@ import android.os.Build;
 
 import io.github.boulea7.photoportal.depth.DeviceDepth;
 
+import org.json.JSONObject;
+
 import java.io.IOException;
 import java.net.BindException;
 import java.net.Inet4Address;
@@ -24,14 +26,16 @@ import java.util.Set;
 public final class DirectHost {
     private final DirectServer server;
     private final Advertisement advertisement;
+    private final LanLink link;
 
-    private DirectHost(DirectServer server, Context app, Network network) {
+    private DirectHost(DirectServer server, Context app, LanLink link) {
         this.server = server;
+        this.link = link;
         NsdManager manager;
         try { manager = app.getSystemService(NsdManager.class); }
         catch (RuntimeException unsupported) { manager = null; }
         advertisement = new Advertisement(manager);
-        advertisement.start(server.port(), network);
+        advertisement.start(server.port(), link.network);
     }
 
     public static DirectHost start(Context context) throws IOException {
@@ -50,11 +54,25 @@ public final class DirectHost {
             // The QR and manual address always include the port actually assigned.
             server = new DirectServer(link.address, 0, files, generator);
         }
-        return new DirectHost(server, app, link.network);
+        return new DirectHost(server, app, link);
     }
 
     public String origin() {
         return server.origin();
+    }
+
+    public LanLink link() { return link; }
+
+    public JSONObject invitePhone() throws IOException { return server.invitePhone(); }
+
+    public void retireRoom(String id) { server.retireRoom(id); }
+
+    public JSONObject prepareImport(String mime, byte[] image) throws IOException { return server.prepareImport(mime, image); }
+
+    public boolean finishInvitation(String id, boolean accepted) { return server.finishInvitation(id, accepted); }
+
+    public JSONObject stagePhonePhoto(String id, String mime, byte[] image) throws IOException {
+        return server.stagePhonePhoto(id, mime, image);
     }
 
     public void stop() {
@@ -119,13 +137,38 @@ public final class DirectHost {
         }
     }
 
-    private static final class LanLink {
-        final Network network;
-        final InetAddress address;
-        LanLink(Network network, InetAddress address) { this.network = network; this.address = address; }
+    public static final class LanLink {
+        public final Network network;
+        public final InetAddress address;
+        public final int prefixLength;
+
+        public LanLink(Network network, InetAddress address, int prefixLength) {
+            this.network = network;
+            this.address = address;
+            this.prefixLength = prefixLength;
+        }
+
+        public boolean canReach(InetAddress peer) {
+            if (peer == null || peer.equals(address) || !DirectServer.lanPeer(peer) || peer.isLoopbackAddress()
+                    || peer.isMulticastAddress() || peer.isAnyLocalAddress()) return false;
+            byte[] local = address.getAddress(), remote = peer.getAddress();
+            if (local.length != remote.length || prefixLength <= 0 || prefixLength > local.length * 8) return false;
+            for (int bit = 0; bit < prefixLength; bit += 8) {
+                int mask = 0xff << Math.max(0, bit + 8 - prefixLength);
+                if (((local[bit / 8] ^ remote[bit / 8]) & mask) != 0) return false;
+            }
+            if (remote.length == 4 && prefixLength < 31) {
+                long addressBits = 0;
+                for (byte octet : remote) addressBits = (addressBits << 8) | (octet & 0xff);
+                long hostMask = (1L << (32 - prefixLength)) - 1;
+                long hostBits = addressBits & hostMask;
+                if (hostBits == 0 || hostBits == hostMask) return false;
+            }
+            return true;
+        }
     }
 
-    private static LanLink lanAddress(Context app) throws IOException {
+    public static LanLink lanAddress(Context app) throws IOException {
         ConnectivityManager manager = app.getSystemService(ConnectivityManager.class);
         if (manager == null) throw new IOException("无法读取当前网络");
         Set<Network> networks = new LinkedHashSet<>();
@@ -143,9 +186,11 @@ public final class DirectHost {
             for (LinkAddress link : links.getLinkAddresses()) {
                 InetAddress ip = link.getAddress();
                 if (!DirectServer.lanPeer(ip) || ip.isLoopbackAddress()) continue;
-                if (ip instanceof Inet4Address) return new LanLink(network, ip);
+                if (ip instanceof Inet4Address) return new LanLink(network, ip, link.getPrefixLength());
                 // A link-local IPv6 zone belongs to the headset; a phone cannot reuse it in a QR.
-                if (ipv6 == null && !ip.isLinkLocalAddress()) ipv6 = new LanLink(network, InetAddress.getByAddress(ip.getAddress()));
+                if (ipv6 == null && !ip.isLinkLocalAddress()) {
+                    ipv6 = new LanLink(network, InetAddress.getByAddress(ip.getAddress()), link.getPrefixLength());
+                }
             }
         }
         if (ipv6 != null) return ipv6;

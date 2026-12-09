@@ -41,13 +41,15 @@ def read_photo(data):
                     ImageCms.createProfile("sRGB"), outputMode="RGB",
                 )
                 converted.putalpha(rgba.getchannel("A"))
+                if "exif" in frame.info:
+                    converted.info["exif"] = frame.info["exif"]
                 rgba = converted
             except (OSError, ValueError, ImageCms.PyCMSError):
                 pass  # Treat unreadable embedded profiles like untagged sRGB.
         return rgba
 
 
-def infer(image):
+def infer(image, *, return_guide=False):
     directory = verify_local()
     import torch
     from transformers import DepthAnythingForDepthEstimation, DPTImageProcessor
@@ -65,7 +67,8 @@ def infer(image):
     pixels = processor(images=canvas, do_resize=False, return_tensors="pt").pixel_values
     with torch.inference_mode():
         predicted = model(pixel_values=pixels).predicted_depth[0]
-    return predicted.float().cpu().numpy()
+    disparity = predicted.float().cpu().numpy()
+    return (disparity, photo) if return_guide else disparity
 
 
 def write_directory(directory, metadata, splats):
@@ -116,7 +119,8 @@ def main():
     if len(data) > MAX_INPUT:
         raise ValueError("The photo exceeds 32 MiB.")
     image = read_photo(data)
-    metadata, splats = build_scene(image, infer(image), hashlib.sha256(data).hexdigest(), args.max_splats)
+    disparity, guide = infer(image, return_guide=True)
+    metadata, splats = build_scene(image, disparity, hashlib.sha256(data).hexdigest(), args.max_splats, guide=guide)
     encoded = json.dumps(metadata, separators=(",", ":"), allow_nan=False).encode()
     if args.output == "-":
         out = sys.stdout.buffer

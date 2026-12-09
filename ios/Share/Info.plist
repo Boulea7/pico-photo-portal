@@ -20,6 +20,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>PortalPhotoGroup</key>
+	<string>group.$(PORTAL_BUNDLE_ID).photos</string>
 	<key>PortalKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(PORTAL_BUNDLE_ID).pairing</string>
 	<key>NSAppTransportSecurity</key>

@@ -2,20 +2,21 @@ import Darwin
 import Foundation
 
 enum PortalError: LocalizedError {
-    case address, link, code, noPairing, expired, replacedPhoto, network, service, image, tooLarge, keychain
+    case address, link, code, noPairing, expired, replacedPhoto, network, service, image, tooLarge, keychain, sharedPhoto
 
     var errorDescription: String? {
         switch self {
         case .address: return "请输入同一局域网上的 IP 地址或 .local 主机名。"
         case .link: return "请使用头显配对页显示的手机链接或二维码。"
         case .code: return "配对码无效或已过期，请检查头显上显示的八位配对码。"
-        case .noPairing: return "请先打开「拾景」，与头显完成配对，再从照片分享。"
-        case .expired: return "这次配对已结束，请用头显上的新码重新配对。"
+        case .noPairing: return "请先打开「拾景」，在 PICO 的「附近手机」中选这部手机并确认连接，再回到「照片」分享这张照片。"
+        case .expired: return "这次连接已结束。请在 PICO 的「附近手机」中重新选择这部手机，或打开连接设置手动配对。"
         case .replacedPhoto: return "已换成另一张照片。"
         case .network: return "未能连接中继。请检查同一 Wi-Fi、局域网权限和中继地址。"
         case .service: return "中继未确认操作，请稍后再试。"
         case .image: return "这张照片无法读取，请选择另一张照片。"
         case .tooLarge: return "照片超过 12 MiB，请选择较小的图片。"
+        case .sharedPhoto: return "无法共享这张照片。请确认拾景和分享扩展已签名到同一 App Group。"
         case .keychain: return "无法访问共享钥匙串，请确认设备已解锁，两个目标已使用同一开发团队签名。"
         }
     }
@@ -76,8 +77,17 @@ struct Pairing: Codable, Equatable {
     let origin: URL
     let id: String
     let token: String
+    let pull: Pull?
 
-    init(origin: URL, id: String, token: String) throws {
+    struct Pull: Codable, Equatable {
+        let token: String
+        let port: UInt16
+        let expires: Date
+        let samples: Set<String>
+        var active: Bool { expires > Date() }
+    }
+
+    init(origin: URL, id: String, token: String, pull: Pull? = nil) throws {
         func safeIdentifier(_ value: String) -> Bool {
             !value.isEmpty && value.count <= 256 && value.utf8.allSatisfy {
                 (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) ||
@@ -88,6 +98,7 @@ struct Pairing: Codable, Equatable {
         self.origin = origin
         self.id = id
         self.token = token
+        self.pull = pull
     }
 
     static func link(_ text: String) throws -> Pairing {

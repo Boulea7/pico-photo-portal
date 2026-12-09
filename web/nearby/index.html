@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101115">
+  <meta name="referrer" content="no-referrer">
+  <title>附近手机 · 拾景</title>
+  <link rel="stylesheet" href="./nearby.css">
+  <script type="module" src="./nearby.js"></script>
+</head>
+<body>
+  <main>
+    <header><h1>照片投送</h1><button id="toggle" type="button">停止共享</button></header>
+    <section class="connection" aria-live="polite">
+      <p id="connection">正在连接中继…</p><strong id="device"></strong>
+    </section>
+    <section id="invitation" aria-label="头显连接邀请" hidden>
+      <p><strong id="caller"></strong> 请求连接这台手机。</p>
+      <div><button id="deny" type="button">拒绝</button><button id="allow" type="button">允许连接</button></div>
+    </section>
+    <button id="pick" type="button" aria-label="从系统相册选择一张照片">
+      <img id="preview" alt="当前选择的照片" hidden>
+      <span id="pick-label">＋ 选择一张照片</span>
+    </button>
+    <input type="file" id="file" accept="image/*,.heic,.heif" hidden>
+    <p id="status" role="status">保持本页打开，只有经你允许的头显可以接收你发送的照片。</p>
+    <button id="send" type="button" hidden>发送这张照片</button>
+    <button id="view" type="button" hidden>查看原图和定位角标</button>
+    <footer><details id="advanced"><summary>其他连接方式</summary><a href="/phone/">使用配对码连接</a></details></footer>
+  </main>
+  <dialog id="original" aria-labelledby="original-title">
+    <header><h2 id="original-title">手机原图</h2><button type="button" id="back">返回发送页</button></header>
+    <div id="photo-frame">
+      <img id="full-photo" alt="已选择的照片">
+      <span class="corner one">1 左上</span><span class="corner two">2 右上</span><span class="corner three">3 右下</span>
+    </div>
+    <nav aria-label="原图操作"><span>戴上头显，依次捏合三个编号角标。</span><button type="button" id="replace">换一张并发送</button></nav>
+  </dialog>
+  <noscript>请开启 JavaScript 以选择照片并接收头显邀请。</noscript>
+</body>
+</html>

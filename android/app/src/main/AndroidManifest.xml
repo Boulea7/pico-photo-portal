@@ -2,20 +2,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="com.picovr.permission.HAND_TRACKING"/>
     <uses-permission android:name="com.picovr.permission.EYE_TRACKING"/>
     <uses-permission android:name="com.picovr.permission.SPATIAL_DATA"/>
-    <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
+    <uses-feature android:glEsVersion="0x00030000" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="false" android:version="1"/>
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="false"/>
 
     <application android:name=".PortalApp" android:label="拾景" android:icon="@drawable/portal_icon"
         android:allowBackup="false" android:usesCleartextTraffic="true" android:theme="@style/PortalTheme">
-        <meta-data android:name="pvr.app.type" android:value="vr"/>
+        <meta-data android:name="pico.spatial.use_experimental_api" android:value="1"/>
+        <meta-data android:name="enable_vst" android:value="1"/>
         <meta-data android:name="handtracking" android:value="1"/>
         <meta-data android:name="controller" android:value="1"/>
         <meta-data android:name="picovr.software.eye_tracking" android:value="1"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
-            android:configChanges="density|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
+            android:resizeableActivity="true" android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen"
+            android:configChanges="density|keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -32,9 +39,13 @@
             </intent-filter>
             <meta-data android:name="pico.spatial.windowcontainer.id" android:value="PhotoPortalLibrary"/>
             <meta-data android:name="pico.spatial.windowcontainer.style" android:value="1"/>
-            <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="1120x760"/>
+            <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="660x468"/>
             <meta-data android:name="pico.spatial.windowcontainer.defaultsize.unit" android:value="dp"/>
+            <meta-data android:name="pico.spatial.windowcontainer.worldscaletype" android:value="1"/>
+            <meta-data android:name="pico.spatial.windowcontainer.materialbackground" android:value="1"/>
         </activity>
+        <activity android:name=".PhoneSenderActivity" android:exported="false" android:launchMode="singleTop"
+            android:configChanges="density|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"/>
         <activity android:name=".PortalXrActivity" android:exported="false" android:screenOrientation="landscape"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
             android:configChanges="density|keyboardHidden|navigation|orientation|screenLayout|screenSize|uiMode">

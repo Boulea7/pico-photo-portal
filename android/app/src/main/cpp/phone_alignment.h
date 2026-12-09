@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace portal {
 
@@ -47,12 +48,17 @@ struct PhoneAlignmentFrame {
     bool nearPhoto = false;
     bool freshContact = false;      // A new optical pinch at, or beside and targeting, the photo.
     bool consumesSelect = true;     // Calibration, tracking recovery or a held corner.
+    int acceptedCorners = 0;
+    bool measuringCorner = false;
     float holdProgress = 0;
     float u = 0.5f, v = 0.5f;       // Top-left origin, valid while nearPhoto.
     PhonePlane plane;
 };
 
 const char* phoneAlignmentHint(PhoneAlignmentStatus status, bool english = false);
+std::string phoneAlignmentGuide(const PhoneAlignmentFrame& frame, bool pinching);
+PhoneAlignmentFrame contactOnCapturedPlane(const PhonePlane& plane, const float* pinch,
+                                           const float* aimOrigin, const float* aimDirection, bool headAim);
 
 // May be called from the Android UI thread. The XR frame thread owns all poses.
 void requestPhoneRealignment();

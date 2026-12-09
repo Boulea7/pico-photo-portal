@@ -4,6 +4,7 @@
 
 #include <GLES3/gl3.h>
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdio>
 #include <deque>
@@ -34,20 +35,34 @@ struct Assets {
     std::shared_ptr<const Cloud> cloud;
     CameraIntrinsics camera;
     Phase phase;
-    bool fromPhone = true;
+    bool fromPhone = true, cleared = false;
+
+    bool ready() const { return photo || cloud; }
+    float aspect() const {
+        if (photo) return float(photo->width)/photo->height;
+        return camera.height>0 ? float(camera.width)/camera.height : 1.f;
+    }
 };
 struct Inbox {
     std::mutex mutex;
-    Assets assets;
-    std::shared_ptr<const Image> hint;
+    std::shared_ptr<Assets> offered = std::make_shared<Assets>();
+    std::shared_ptr<Assets> active = offered;
+    int64_t newestId = -1;
+    std::atomic<int64_t> capturedId{-1};
+    std::shared_ptr<const Image> hint, opticalPreview;
+    bool alignDisplay = false;
     uint64_t calibrationRequest = 0;
 
-    // Java assigns a new monotonic id to each displayed asset. A slow response
-    // from the preceding reconstruction must never replace a newer photo.
-    bool accept(int64_t id) {
-        if (id < assets.id) return false;
-        if (id != assets.id) { assets = {}; assets.id = id; }
-        return true;
+    // The phone may advance while the hand or room still owns the preceding
+    // photo. Late geometry can finish either of those two generations.
+    Assets* receive(int64_t id) {
+        if (id > newestId) {
+            newestId = id;
+            offered = std::make_shared<Assets>();
+            offered->id = id;
+        }
+        if (id == offered->id) return offered.get();
+        return id == active->id ? active.get() : nullptr;
     }
 };
 Inbox& inbox() { static Inbox box; return box; }
@@ -184,46 +199,83 @@ void submitPhoto(int64_t id,int w,int h,std::vector<uint8_t> data) {
     if (!validImage(w,h,4,data.size())) return;
     auto image=std::make_shared<Image>(Image{w,h,std::move(data)});
     auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) box.assets.photo=std::move(image);
+    if (auto* target=box.receive(id)) target->photo=std::move(image);
 }
 void clearPhoto(int64_t id) {
     auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) { box.assets={}; box.assets.id=id; }
+    if (auto* target=box.receive(id)) { *target={}; target->id=id; target->cleared=true; }
 }
 void setPhysicalSource(int64_t id,bool physical) {
     auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) box.assets.fromPhone=physical;
+    if (auto* target=box.receive(id)) target->fromPhone=physical;
+}
+void beginPhotoSource(int64_t id,bool physical) {
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+    // Reopening the gallery can deliberately restore an older generation. Its
+    // decoder may write that slot, while callbacks from the exited camera cannot.
+    box.newestId=std::max(box.newestId,id);
+    box.offered=std::make_shared<Assets>();
+    box.offered->id=id; box.offered->fromPhone=physical;
+    box.active=box.offered; box.capturedId.store(-1,std::memory_order_relaxed);
+    box.opticalPreview.reset();
+}
+void setDisplayAlignment(bool enabled) {
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+    box.alignDisplay=enabled;
+    if (enabled) ++box.calibrationRequest;
+}
+void submitAlignmentHint(int w,int h,std::vector<uint8_t> rgba) {
+    if (!validImage(w,h,4,rgba.size())) return;
+    auto image=std::make_shared<Image>(Image{w,h,std::move(rgba)});
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex); box.hint=std::move(image);
+}
+void submitOpticalPreview(int w,int h,std::vector<uint8_t> rgba) {
+    std::shared_ptr<Image> image;
+    if (w || h || !rgba.empty()) {
+        if (!validImage(w,h,4,rgba.size())) return;
+        image=std::make_shared<Image>(Image{w,h,std::move(rgba)});
+    }
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+    box.opticalPreview=std::move(image);
 }
 void submitDepth(int64_t id,int w,int h,std::vector<uint8_t> data) {
     if (!validImage(w,h,1,data.size())) return;
     auto image=std::make_shared<Image>(Image{w,h,std::move(data)});
     auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) box.assets.depth=std::move(image);
+    if (auto* target=box.receive(id)) target->depth=std::move(image);
 }
-void submitSplats(int64_t id,std::vector<uint8_t> data,CameraIntrinsics camera) {
+void submitSplats(int64_t id,std::vector<uint8_t> data,CameraIntrinsics camera,bool onlyIfMissing) {
     auto& box=inbox();
-    { std::lock_guard<std::mutex> lock(box.mutex); if (id<box.assets.id) return; }
+    {
+        std::lock_guard<std::mutex> lock(box.mutex);
+        if (id<box.offered->id && id!=box.active->id) return;
+        if (onlyIfMissing && (id!=box.active->id || box.active->cloud)) return;
+    }
     auto cloud=decodeCloud(data,camera);
     if (!cloud) { logScene("Skipped malformed or empty Gaussian asset"); return; }
     std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) { box.assets.cloud=std::move(cloud); box.assets.camera=camera; }
+    auto* target=box.receive(id);
+    if (target && (!onlyIfMissing || (target==box.active.get() && !target->cloud))) {
+        target->cloud=std::move(cloud); target->camera=camera;
+    }
 }
 void submitPhase(int64_t id,int phase,float x,float y,float progress) {
     if (phase<0 || phase>2 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(progress)) return;
     auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-    if (box.accept(id)) box.assets.phase={phase,sat(x),sat(y),sat(progress),box.assets.phase.revision+1};
+    if (auto* target=box.receive(id))
+        target->phase={phase,sat(x),sat(y),sat(progress),target->phase.revision+1};
 }
 
 struct SceneRenderer::Impl {
     Program splat, photo, seed, hand;
-    enum Texture { PhotoTex, DepthTex, CloudTex, HintTex, TextureCount };
+    enum Texture { PhotoTex, SourceTex, DepthTex, CloudTex, HintTex, PreviewTex, ReticleTex, OutlineTex, TextureCount };
     GLuint textures[TextureCount]={};
     GLuint meshVao=0, quadVao=0, cloudVao=0, handVao=0, emptyVao=0;
     GLuint meshUv=0, meshIndices=0, quadUv=0, orderBuffer=0, handBuffer=0;
     GLsizei meshCount=0, handCount=0;
     bool initialized=false;
-    Assets assets;
-    std::shared_ptr<const Image> hint;
+    Assets assets, displayed;
+    std::shared_ptr<const Image> hint, opticalPreview;
     std::unique_ptr<DepthSorter> sorter;
     std::vector<Vec3> handVertices;
     Vec3 lastSort{0,0,-1};
@@ -232,17 +284,18 @@ struct SceneRenderer::Impl {
     PhoneAlignmentFrame alignment;
     uint64_t calibrationRequest=0;
     bool showCalibration=false, explicitAlignment=false;
-    int previousStatus=-1;
-    const char* pendingHint=nullptr;
+    std::string guideText;
+    bool guideChanged=false;
 
     SceneInput input;
-    Vec3 eye, forward{0,0,-1}, source, held, placedStart, placedEnd, liftOrigin, lastMotion;
-    Basis sourceBasis, placedBasis, headBasis;
+    Vec3 eye, forward{0,0,-1}, source, exhibit, held, placedStart, placedEnd, liftOrigin, lastMotion;
+    Basis sourceBasis, exhibitBasis, placedBasis, headBasis;
+    Mat4 screenAtLift{};
     bool sourceInitialized=false, previousDown=false, localHold=false, opticalHold=false;
     bool liftFromPhoto=true, opticalArmed=false;
     int phase=0;
     double now=0, placedAt=0, liftAt=0, cloudAt=-10, lastMotionAt=0;
-    double readyHintUntil=-1, handMissingSince=-1;
+    double readyHintUntil=-1;
     float contactX=.5f, contactY=.5f;
     float sourceWidth=.077f, sourceHeight=.077f, liftX=.5f, liftY=.5f;
     std::deque<SceneGesture> gestures;
@@ -293,6 +346,8 @@ struct SceneRenderer::Impl {
             glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);
             textureParams(GL_NEAREST);
         }
+        uploadImage(textures[ReticleTex],Image{1,1,{126,255,215,255}},false);
+        uploadImage(textures[OutlineTex],Image{1,1,{17,32,42,255}},false);
         glBindVertexArray(0);
         sorter=std::make_unique<DepthSorter>();
         initialized=true;
@@ -308,7 +363,15 @@ struct SceneRenderer::Impl {
         std::fill(std::begin(textures),std::end(textures),0u);
         meshVao=quadVao=cloudVao=handVao=emptyVao=0;
         meshUv=meshIndices=quadUv=orderBuffer=handBuffer=0;
-        assets={}; hint.reset(); initialized=false;
+        auto& box=inbox();
+        {
+            std::lock_guard<std::mutex> lock(box.mutex);
+            if (box.active->id==assets.id) {
+                box.active=box.offered;
+                box.capturedId.store(-1,std::memory_order_relaxed);
+            }
+        }
+        assets={}; displayed={}; hint.reset(); opticalPreview.reset(); resetStage(); initialized=false;
     }
     void updateOrder(const std::vector<uint32_t>& order) const {
         glBindBuffer(GL_ARRAY_BUFFER,orderBuffer);
@@ -334,39 +397,91 @@ struct SceneRenderer::Impl {
             capture={c.fx/c.width,c.fy/c.height,c.cx/c.width,c.cy/c.height};
         updateOrder(cloud.firstOrder);
         lastSort={0,0,-1};
-        cloudAt=now;
+        if (incoming.id!=assets.id || !assets.cloud) cloudAt=now;
     }
     void resetStage() {
         phase=0; localHold=false; opticalHold=false; held=source;
     }
-    void readAssets(Assets& incoming) {
-        std::shared_ptr<const Image> nextHint;
-        uint64_t request;
-        {
-            auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
-            incoming=box.assets; nextHint=box.hint; request=box.calibrationRequest;
-        }
-        const bool requestedNow=request!=calibrationRequest;
-        if (requestedNow) {
-            calibrationRequest=request; phone.reset(); explicitAlignment=true; previousStatus=-1;
-        }
-        if (nextHint && nextHint!=hint) uploadImage(textures[HintTex],*nextHint,false);
-        hint=std::move(nextHint);
-        if (assets.id!=incoming.id) {
-            resetStage(); gestures.clear();
-            if (assets.photo && !requestedNow) explicitAlignment=false;
-        }
+    bool applyAssets(Assets incoming) {
+        const bool changed=incoming.id!=assets.id;
+        const bool newPhase=incoming.phase.revision!=0 &&
+                            (changed || incoming.phase.revision!=assets.phase.revision);
+        if (changed || (incoming.cleared && !assets.cleared)) resetStage();
         if (incoming.photo && incoming.photo!=assets.photo) uploadImage(textures[PhotoTex],*incoming.photo,false);
         if (incoming.depth && incoming.depth!=assets.depth) uploadImage(textures[DepthTex],*incoming.depth,true);
         if (incoming.cloud && incoming.cloud!=assets.cloud) uploadCloud(incoming);
+        assets=std::move(incoming);
+        return newPhase;
     }
-    float photoAspect() const {
-        if (assets.photo) return float(assets.photo->width)/assets.photo->height;
-        if (assets.camera.height>0) return float(assets.camera.width)/assets.camera.height;
-        return 1.f;
+    bool readAssets(std::shared_ptr<Assets>& offered) {
+        Assets nextDisplay, incoming;
+        const bool wasFixedDisplay=explicitAlignment && !displayed.fromPhone;
+        std::shared_ptr<const Image> nextHint, nextPreview;
+        uint64_t request;
+        {
+            auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+            offered=box.offered; nextDisplay=*offered;
+            // A new phone image is only an offer while a scene is held or placed.
+            // A fresh swipe on the phone also counts as picking up that offer.
+            const bool phoneLift=nextDisplay.phase.value==1 && nextDisplay.ready() &&
+                    (displayed.id!=nextDisplay.id || displayed.phase.value!=1 || !displayed.ready());
+            const bool confirmed=input.opticalCaptureStage==OpticalCaptureStage::Ready && nextDisplay.id==input.opticalSceneId;
+            if (phase==0 || confirmed || nextDisplay.cleared || !nextDisplay.fromPhone || (!localHold && phoneLift))
+                box.active=offered;
+            incoming=*box.active;
+            nextHint=box.hint; nextPreview=box.opticalPreview;
+            request=box.calibrationRequest; explicitAlignment=box.alignDisplay;
+        }
+        const bool fixedDisplay=explicitAlignment && !nextDisplay.fromPhone;
+        if (request!=calibrationRequest || wasFixedDisplay!=fixedDisplay) {
+            // A new alignment changes the source plane, never the scene's world placement.
+            calibrationRequest=request; phone=PhoneAlignment{};
+        }
+        if (nextHint && nextHint!=hint) uploadImage(textures[HintTex],*nextHint,false);
+        hint=std::move(nextHint);
+        if (nextPreview && nextPreview!=opticalPreview) uploadImage(textures[PreviewTex],*nextPreview,false);
+        if (!nextPreview && opticalPreview) uploadImage(textures[PreviewTex],Image{1,1,{0,0,0,0}},false);
+        opticalPreview=std::move(nextPreview);
+        if (incoming.id!=nextDisplay.id && nextDisplay.photo && nextDisplay.photo!=displayed.photo)
+            uploadImage(textures[SourceTex],*nextDisplay.photo,false);
+        displayed=std::move(nextDisplay);
+        return applyAssets(std::move(incoming));
     }
     bool physicalSource() const {
-        return input.passthrough && (assets.fromPhone || explicitAlignment);
+        return !input.syntheticHandset && (displayed.fromPhone || explicitAlignment ||
+                                           input.opticalCaptureStage!=OpticalCaptureStage::Off);
+    }
+    bool capturedSceneReady() const {
+        return input.opticalCaptureStage==OpticalCaptureStage::Ready && input.opticalSceneId>0 &&
+               assets.id==input.opticalSceneId && assets.ready() && alignment.planeValid;
+    }
+    void setGuide(std::string message) {
+        showCalibration=!message.empty();
+        if (message!=guideText) { guideText=std::move(message); guideChanged=true; }
+    }
+    std::string opticalGuide() const {
+        const char* heading;
+        const char* action;
+        switch (input.opticalCaptureStage) {
+            case OpticalCaptureStage::Aiming:
+                heading="屏幕取景"; action="看向屏幕，捏合冻结"; break;
+            case OpticalCaptureStage::Frozen:
+                heading="确认画面"; action="再捏合保留 · 系统返回取消"; break;
+            case OpticalCaptureStage::Submitting:
+                heading="正在生成"; action="已确认这张屏幕照片"; break;
+            case OpticalCaptureStage::Ready:
+                if (!alignment.planeValid) return "屏幕照片 · 屏幕定位已丢失，请重新取景";
+                if (!capturedSceneReady()) return "正在生成 · 正在载入已确认的照片";
+                heading="屏幕照片";
+                action="看向照片，在旁边捏起"; break;
+            default: return {};
+        }
+        const std::string supplied=input.opticalCaptureGuide ? input.opticalCaptureGuide : "";
+        const std::string prefix=std::string(heading)+" · ";
+        return supplied.compare(0,prefix.size(),prefix)==0 ? supplied : prefix+(supplied.empty() ? action : supplied);
+    }
+    Mat4 screenModel() const {
+        return model(sourceBasis,source+sourceBasis.back*.003f,{sourceWidth,sourceHeight,1});
     }
     Vec3 releaseTarget() const {
         return held+forward*.65f+Vec3{0,.10f,0};
@@ -383,10 +498,12 @@ struct SceneRenderer::Impl {
         return eye+forward*.47f;
     }
     void applyRemote(const Phase& p) {
+        // The observed local pinch owns its release, even when an earlier
+        // network acknowledgement arrives on the same frame.
+        if (localHold) return;
         if (p.value==0) { resetStage(); return; }
         if (p.value==1) {
-            if (localHold) return;
-            if (phase!=1) { liftAt=now; liftFromPhoto=phase==0; }
+            if (phase!=1) { liftAt=now; liftFromPhoto=phase==0; screenAtLift=screenModel(); }
             phase=1;
             // On the physical handset, the swipe can supply the full interaction
             // when optical tracking is unavailable in the headset.
@@ -394,20 +511,20 @@ struct SceneRenderer::Impl {
                  source+headBasis.right*((p.x-.5f)*.23f)+headBasis.up*((.5f-p.y)*.20f+p.progress*.17f)
                        +forward*(p.progress*.16f);
         } else if (phase!=2) {
-            if (phase!=1) { held=source+headBasis.up*.10f; liftAt=now-1; liftFromPhoto=true; }
+            if (phase!=1) {
+                held=source+headBasis.up*.10f; liftAt=now-1; liftFromPhoto=true; screenAtLift=screenModel();
+            }
             place();
         }
     }
     void emit(const char* name,int value,float progress) {
         gestures.push_back({assets.id,name,contactX,contactY,progress,value});
     }
-    bool canGrab() const {
-        if (phase==1) return false;
-        if (phase==2) {
-            if (input.hasGrabPoint && length(vec(input.grabPoint)-placedEnd)<.43f) return true;
-            if (input.hasAim && inRangeOfRay(vec(input.aimOrigin),vec(input.aimDirection),placedEnd,.31f))
-                return true;
-        }
+    bool canGrabPlaced() const {
+        return (input.hasGrabPoint && length(vec(input.grabPoint)-placedEnd)<.43f) ||
+               (input.hasAim && inRangeOfRay(vec(input.aimOrigin),vec(input.aimDirection),placedEnd,.31f));
+    }
+    bool canGrabSource() const {
         if (physicalSource()) return input.handTracked && alignment.freshContact;
         if (input.hasGrabPoint && length(vec(input.grabPoint)-source)<.20f) return true;
         return input.hasAim && inRangeOfRay(vec(input.aimOrigin),vec(input.aimDirection),source,.105f);
@@ -417,6 +534,8 @@ struct SceneRenderer::Impl {
         headBasis=billboard(forward*-1.f);
         if (!sourceInitialized || input.worldPoseLost) {
             source=eye+forward*.46f-headBasis.right*.14f-headBasis.up*.18f;
+            exhibit=eye+forward*.66f-headBasis.up*.07f;
+            exhibitBasis=headBasis;
             sourceInitialized=true;
         }
         if (physicalSource() && alignment.planeValid) {
@@ -424,55 +543,89 @@ struct SceneRenderer::Impl {
             sourceBasis.right=vec(alignment.plane.right); sourceBasis.up=vec(alignment.plane.up);
             sourceBasis.back=unit(cross(sourceBasis.right,sourceBasis.up),headBasis.back);
             sourceWidth=alignment.plane.widthM; sourceHeight=alignment.plane.heightM;
+        } else if (!physicalSource() && !input.syntheticHandset) {
+            // An offline gallery photo occupies one fixed spot in LOCAL space.
+            // Only the deliberately staged replay prop can follow a supplied palm.
+            source=exhibit; sourceBasis=exhibitBasis;
+            sourceWidth=std::min(.22f,.16f*displayed.aspect());
+            sourceHeight=sourceWidth/displayed.aspect();
         } else if (!physicalSource() || !alignment.calibrated) {
-            if (input.hasSourcePoint) source=vec(input.sourcePoint);
+            if (input.syntheticHandset && input.hasSourcePoint) source=vec(input.sourcePoint);
             sourceBasis=billboard(eye-source);
-            sourceWidth=std::min(.082f*.94f,.163f*.93f*photoAspect());
-            sourceHeight=sourceWidth/photoAspect();
+            sourceWidth=std::min(.082f*.94f,.163f*.93f*displayed.aspect());
+            sourceHeight=sourceWidth/displayed.aspect();
         }
     }
     void updateInput(const float* view,double seconds,const SceneInput& state) {
+        const auto priorCapture=input.opticalCaptureStage;
         now=seconds; input=state;
         if (input.referenceSpaceChanged) {
-            phone.reset(); previousStatus=-1; readyHintUntil=-1; opticalArmed=false;
+            phone.reset(); readyHintUntil=-1; opticalArmed=false;
             if (input.worldPoseLost) resetStage();
         }
-        Assets incoming; readAssets(incoming);
-        const bool newPhase=(incoming.id!=assets.id || incoming.phase.revision!=assets.phase.revision) &&
-                            incoming.phase.revision!=0;
-        assets=std::move(incoming);
+        std::shared_ptr<Assets> offered;
+        const bool newPhase=readAssets(offered);
         const bool optical=input.handTracked && input.hasGrabPoint;
         const bool wasAligned=alignment.planeValid && alignment.calibrated;
+        const bool capturing=input.opticalCaptureStage!=OpticalCaptureStage::Off;
+        if (capturing && priorCapture!=input.opticalCaptureStage) opticalArmed=false;
         if (!optical) opticalArmed=false;
         else if (!input.selectDown) opticalArmed=true;
-        if (physicalSource()) {
-            if (assets.photo) phone.setPhotoAspect(photoAspect());
-            alignment=phone.update(now,optical,input.grabPoint,optical && input.selectDown,input.phoneSupport,
+        const bool fixedDisplay=explicitAlignment && !displayed.fromPhone;
+        if (capturing) {
+            alignment=contactOnCapturedPlane(input.opticalCapturePlane,optical ? input.grabPoint : nullptr,
+                    input.hasAim ? input.aimOrigin : nullptr,input.hasAim ? input.aimDirection : nullptr,input.headAim);
+            alignment.freshContact=alignment.nearPhoto && opticalArmed && !previousDown && input.selectDown;
+        } else if (physicalSource()) {
+            // For a matched local sample, measure the visible image on the monitor.
+            // A paired handset instead measures its viewport and may move with the palm.
+            if (displayed.photo && !fixedDisplay) phone.setPhotoAspect(displayed.aspect());
+            alignment=phone.update(now,optical,input.grabPoint,optical && input.selectDown,
+                                   fixedDisplay ? PhoneHandPose{} : input.phoneSupport,
                                    input.hasAim ? input.aimOrigin : nullptr,
                                    input.hasAim ? input.aimDirection : nullptr,input.headAim);
         } else alignment={};
         updateSource(view);
-        if (newPhase) applyRemote(assets.phase);
-        if (alignment.planeValid && alignment.calibrated && !wasAligned) readyHintUntil=now+1.35;
-        if (optical || !alignment.calibrated) handMissingSince=-1;
-        else if (handMissingSince<0) handMissingSince=now;
-        const double missing=handMissingSince<0 ? 0 : now-handMissingSince;
-        const bool needsHint=!alignment.calibrated || !alignment.planeValid ||
-                             now<readyHintUntil || (missing>.75 && missing<2.25);
-        showCalibration=physicalSource() && (assets.photo || assets.cloud || explicitAlignment) &&
-                        needsHint && phase==0;
-        if (showCalibration && int(alignment.status)!=previousStatus) {
-            previousStatus=int(alignment.status);
-            pendingHint=phoneAlignmentHint(alignment.status);
-        } else if (!showCalibration && previousStatus>=0) {
-            previousStatus=-1; pendingHint="";
+        if (capturing && !capturedSceneReady()) {
+            // Capture owns the first pinch and confirmation. A stale gallery
+            // model and its gesture callbacks stay hidden until the IDs match.
+            setGuide(opticalGuide()); previousDown=input.selectDown; opticalArmed=false;
+            handCount=0;
+            return;
         }
+        const bool anotherPhoto=displayed.id!=assets.id;
+        if (newPhase && (!anotherPhoto || (phase==1 && !localHold))) applyRemote(assets.phase);
+        // Replacing the phone image ends a swipe on that image. Its old touch
+        // stream can no longer send a release, while a headset pinch still can.
+        if (anotherPhoto && phase==1 && !localHold) place();
+        if (alignment.planeValid && alignment.calibrated && !wasAligned) readyHintUntil=now+3;
+        const bool galleryGuide=!physicalSource() && !input.syntheticHandset && displayed.ready() && phase==0;
+        showCalibration=galleryGuide || (physicalSource() && (displayed.ready() || explicitAlignment) &&
+                        (phase==0 || !alignment.calibrated ||
+                         (phase==2 && (anotherPhoto || explicitAlignment) &&
+                          (!alignment.planeValid || now<readyHintUntil))));
+        std::string nextGuide;
+        if (galleryGuide) nextGuide="离线样片 · 看向照片，捏合拿起";
+        else if (showCalibration) nextGuide=phoneAlignmentGuide(alignment,optical && input.selectDown);
+        if (capturing) nextGuide=phase==0 ? opticalGuide() : "";
+        setGuide(std::move(nextGuide));
         if (phase==1 && !localHold && optical && input.selectDown) held=vec(input.grabPoint);
-        if ((assets.photo || assets.cloud) && !previousDown && input.selectDown &&
-            (!optical || opticalArmed) && canGrab()) {
+        const bool press=!previousDown && input.selectDown && (!optical || opticalArmed) && phase!=1;
+        const bool grabSource=press && displayed.ready() && canGrabSource();
+        const bool grabPlaced=press && phase==2 && !anotherPhoto &&
+                              !(physicalSource() && explicitAlignment && alignment.consumesSelect) && canGrabPlaced();
+        if (grabSource || grabPlaced) {
+            if (grabSource && anotherPhoto) {
+                auto& box=inbox();
+                {
+                    std::lock_guard<std::mutex> lock(box.mutex);
+                    box.active=offered;
+                }
+                applyAssets(displayed);
+            }
             contactX=alignment.nearPhoto ? alignment.u : .5f;
             contactY=alignment.nearPhoto ? alignment.v : .5f;
-            liftFromPhoto=phase==0 || (physicalSource() && alignment.freshContact);
+            liftFromPhoto=grabSource; screenAtLift=screenModel();
             if (phase==2) emit("replay",0,0);
             phase=1; localHold=true; opticalHold=optical;
             liftOrigin=held=lastMotion=grabPosition();
@@ -485,8 +638,8 @@ struct SceneRenderer::Impl {
                 held=grabPosition();
                 if (now-lastMotionAt>=.12 && length(held-lastMotion)>.012f) {
                     const Vec3 delta=held-liftOrigin;
-                    contactX=sat(liftX+dot(delta,sourceBasis.right)/.34f);
-                    contactY=sat(liftY-dot(delta,sourceBasis.up)/.34f);
+                    contactX=sat(liftX+dot(delta,unit(vec(screenAtLift.data())))/.34f);
+                    contactY=sat(liftY-dot(delta,unit(vec(screenAtLift.data()+4)))/.34f);
                     emit("move",1,sat(length(delta)/.27f));
                     lastMotion=held; lastMotionAt=now;
                 }
@@ -494,6 +647,7 @@ struct SceneRenderer::Impl {
             else { place(); emit("place",2,1); }
         }
         if (!missingHeldHand) previousDown=input.selectDown;
+        inbox().capturedId.store(phase ? assets.id : -1,std::memory_order_relaxed);
         if (optical && input.selectDown) opticalArmed=false;
         if (input.passthrough) {
             handVertices.clear();
@@ -504,7 +658,7 @@ struct SceneRenderer::Impl {
                 glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(handVertices.size()*sizeof(Vec3)),handVertices.data(),GL_STREAM_DRAW);
             }
         } else handCount=0;
-        if (assets.cloud && phase==2) {
+        if (assets.cloud && !assets.cloud->firstOrder.empty() && phase==2) {
             const Mat4 m=cloudModel();
             const Mat4 mv=product(view,m.data());
             const Vec3 dir=unit({mv[2],mv[6],mv[10]});
@@ -531,7 +685,7 @@ struct SceneRenderer::Impl {
     }
     Vec3 scenePosition() const { return mix(placedStart,placedEnd,travel()); }
     float sceneWidth() const {
-        const float maxWidth=1.30f*std::min(1.f,photoAspect()*1.2f);
+        const float maxWidth=1.30f*std::min(1.f,assets.aspect()*1.2f);
         const float initial=.055f+(.0048f-.055f)*heldFade(placedAt);
         return initial+(maxWidth-initial)*ease(float(now-placedAt)/.98f);
     }
@@ -543,25 +697,62 @@ struct SceneRenderer::Impl {
                           vec(basis.data()+8)*c.pivot.z;
         return model(placedBasis,scenePosition()-offset,{s,-s,-s});
     }
-    void drawPhoto(const Mat4& vp,const Mat4& m,int mode,float opacity,float progress,bool useDepth=false) const {
+    void drawPhoto(const Mat4& vp,const Mat4& m,int mode,float opacity,float progress,bool useDepth=false,
+                   Texture overrideTexture=TextureCount) const {
         if (opacity<.002f) return;
         glUseProgram(photo.id);
         matrix(photo.mvp,product(vp.data(),m.data())); glUniform1i(photo.mode,mode);
         glUniform1i(photo.hasDepth,useDepth ? 1:0); glUniform1f(photo.alpha,opacity);
         glUniform1f(photo.reveal,progress);
-        bindTexture(GL_TEXTURE0,textures[mode==3 ? HintTex : PhotoTex]);
+        const auto image=mode==0 && displayed.id!=assets.id ? SourceTex : PhotoTex;
+        const auto texture=overrideTexture!=TextureCount ? overrideTexture : mode==3 ? HintTex : image;
+        bindTexture(GL_TEXTURE0,textures[texture]);
         bindTexture(GL_TEXTURE1,textures[DepthTex]);
         if (mode==1) {
             glBindVertexArray(meshVao); glDrawElements(GL_TRIANGLES,meshCount,GL_UNSIGNED_SHORT,nullptr);
         } else { glBindVertexArray(quadVao); glDrawArrays(GL_TRIANGLE_STRIP,0,4); }
     }
     void drawSource(const Mat4& vp) const {
-        if (!assets.photo) return;
-        // During passthrough the physical phone stays visible at its true pose.
-        // A virtual handset keeps the same source interaction in opaque VR.
-        if (physicalSource()) return;
-        drawPhoto(vp,model(sourceBasis,source,{.082f,.163f,1}),2,1,1);
+        if (!displayed.photo || physicalSource()) return;
+        if (input.syntheticHandset)
+            drawPhoto(vp,model(sourceBasis,source,{.082f,.163f,1}),2,1,1);
+        else if (phase!=0) return;
         drawPhoto(vp,model(sourceBasis,source+sourceBasis.back*.0012f,{sourceWidth,sourceHeight,1}),0,1,1);
+    }
+    void drawOpticalTarget(const Mat4& vp) const {
+        Basis basis=headBasis;
+        Vec3 at=eye+forward*.80f;
+        float w=0,h=0;
+        const bool frozen=input.opticalCaptureStage==OpticalCaptureStage::Frozen ||
+                          input.opticalCaptureStage==OpticalCaptureStage::Submitting;
+        if (alignment.planeValid) {
+            const auto& p=alignment.plane;
+            at=vec(p.center); basis.right=unit(vec(p.right)); basis.up=unit(vec(p.up));
+            basis.back=unit(cross(basis.right,basis.up));
+            w=p.widthM; h=p.heightM;
+        } else if (frozen && opticalPreview) {
+            // Without a world pose this is a review card, never a pickup plane.
+            w=std::min(.31f,.19f*opticalPreview->width/opticalPreview->height);
+            h=w*opticalPreview->height/opticalPreview->width;
+            at=at-headBasis.up*.05f;
+        }
+        if (frozen && opticalPreview)
+            drawPhoto(vp,model(basis,at,{w,h,1}),0,1,1,false,PreviewTex);
+        const auto bar=[&](Vec3 center,float width,float height,Texture texture) {
+            drawPhoto(vp,model(basis,center,{width,height,1}),0,1,1,false,texture);
+        };
+        for (Texture ink:{OutlineTex,ReticleTex}) {
+            const float thickness=ink==OutlineTex ? .0040f : .0018f;
+            if (w>0 && h>0) {
+                bar(at+basis.up*(h*.5f),w+thickness,thickness,ink);
+                bar(at-basis.up*(h*.5f),w+thickness,thickness,ink);
+                bar(at+basis.right*(w*.5f),thickness,h+thickness,ink);
+                bar(at-basis.right*(w*.5f),thickness,h+thickness,ink);
+            } else {
+                bar(at,.023f,thickness,ink);
+                bar(at,thickness,.023f,ink);
+            }
+        }
     }
     void drawSeed(const Mat4& vp,const float* projection,int width,int height,Vec3 at,float size,
                   float alpha,float heldFadeAmount=0) const {
@@ -569,12 +760,13 @@ struct SceneRenderer::Impl {
         glUseProgram(seed.id);
         const Mat4 m=model(headBasis,at,{size,size,size});
         matrix(seed.mvp,product(vp.data(),m.data()));
-        const Mat4 sourceModel=model(sourceBasis,source+sourceBasis.back*.003f,{sourceWidth,sourceHeight,1});
+        const Mat4 sourceModel=phase ? screenAtLift : screenModel();
         matrix(seed.sourceMvp,product(vp.data(),sourceModel.data()));
         const float progress=phase && liftFromPhoto ? sat(float(now-liftAt)/.94f) : 1.f;
         glUniform1f(seed.lift,progress);
-        glUniform1f(seed.side,dot(at-source,sourceBasis.right));
-        const Vec3 arc=sourceBasis.up*(std::min(.033f,length(at-source)*.14f));
+        const Vec3 delta=at-vec(sourceModel.data()+12);
+        glUniform1f(seed.side,dot(delta,unit(vec(sourceModel.data()))));
+        const Vec3 arc=unit(vec(sourceModel.data()+4))*std::min(.033f,length(delta)*.14f);
         glUniform4f(seed.arcClip,
             vp[0]*arc.x+vp[4]*arc.y+vp[8]*arc.z,vp[1]*arc.x+vp[5]*arc.y+vp[9]*arc.z,
             vp[2]*arc.x+vp[6]*arc.y+vp[10]*arc.z,vp[3]*arc.x+vp[7]*arc.y+vp[11]*arc.z);
@@ -605,6 +797,8 @@ struct SceneRenderer::Impl {
         }
     }
     void drawCloud(const float* view,const float* projection,int width,int height,float alpha) const {
+        const auto count=GLsizei(assets.cloud->firstOrder.size());
+        if (!count || alpha<=0) return;
         glUseProgram(splat.id); bindTexture(GL_TEXTURE2,textures[CloudTex]);
         const Mat4 m=cloudModel(); matrix(splat.mv,product(view,m.data()));
         glUniformMatrix4fv(splat.projection,1,GL_FALSE,projection);
@@ -612,7 +806,7 @@ struct SceneRenderer::Impl {
         glUniform1f(splat.reveal,sat(float(now-std::max(placedAt,cloudAt))/1.80f));
         glUniform1f(splat.alpha,alpha);
         glBindVertexArray(cloudVao);
-        glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,GLsizei(assets.cloud->gaussians.size()));
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,count);
     }
     void render(const float* view,const float* projection,int w,int h) const {
         if (!initialized || w<=0 || h<=0) return;
@@ -627,15 +821,17 @@ struct SceneRenderer::Impl {
         }
         glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
         glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
-        drawSource(vp);
+        const bool capturing=input.opticalCaptureStage!=OpticalCaptureStage::Off;
+        const bool showScene=!capturing || capturedSceneReady();
+        if (showScene) drawSource(vp);
         glDepthMask(GL_FALSE);
-        if (phase==1) {
+        if (showScene && phase==1) {
             const float t=ease(float(now-liftAt)/.20f);
             drawSeed(vp,projection,w,h,visiblePinchPoint(),heldDiameter(now),.62f+.38f*t,heldFade(now));
-        } else if (phase==2) {
+        } else if (showScene && phase==2) {
             const float fade=assets.cloud ? ease(float(now-cloudAt)/.32f) : 0;
             if (assets.photo && fade<1) {
-                const float width=sceneWidth(), height=width/photoAspect();
+                const float width=sceneWidth(), height=width/assets.aspect();
                 drawPhoto(vp,model(placedBasis,scenePosition(),{width,height,width}),1,1-fade,
                           reveal(),bool(assets.depth));
             }
@@ -643,12 +839,18 @@ struct SceneRenderer::Impl {
             const float seedOpacity=1-ease(float(now-placedAt)/.48f);
             drawSeed(vp,projection,w,h,scenePosition(),heldDiameter(placedAt)+.11f*travel(),
                      seedOpacity,heldFade(placedAt));
-        } else if (!assets.photo && !assets.cloud) {
+        } else if (showScene && input.syntheticHandset && !assets.photo && !assets.cloud) {
             drawSeed(vp,projection,w,h,source+headBasis.up*.07f,.026f,.42f);
         }
-        if (showCalibration && hint) {
-            const Vec3 at=eye+forward*.80f-headBasis.up*.19f;
-            drawPhoto(vp,model(headBasis,at,{.42f,.42f*hint->height/hint->width,1}),3,1,1);
+        if ((capturing && (!showScene || phase==0)) || (showCalibration && hint)) {
+            // The head-relative instructions must remain readable in front of
+            // room depth and hands while the real registration plane is unknown.
+            const Vec3 at=eye+forward*.82f+headBasis.up*.13f;
+            glDisable(GL_DEPTH_TEST);
+            if (capturing && (!showScene || phase==0)) drawOpticalTarget(vp);
+            if (showCalibration && hint)
+                drawPhoto(vp,model(headBasis,at,{.52f,.52f*hint->height/hint->width,1}),3,1,1);
+            glEnable(GL_DEPTH_TEST);
         }
         glDepthMask(GL_TRUE); glDisable(GL_BLEND); glBindVertexArray(0); glActiveTexture(GL_TEXTURE0);
     }
@@ -669,9 +871,9 @@ bool SceneRenderer::pollGesture(SceneGesture& out) {
     out=impl_->gestures.front(); impl_->gestures.pop_front(); return true;
 }
 const char* SceneRenderer::pollAlignmentHint() {
-    const char* value=impl_->pendingHint;
-    impl_->pendingHint=nullptr;
-    return value;
+    if (!impl_->guideChanged) return nullptr;
+    impl_->guideChanged=false;
+    return impl_->guideText.c_str();
 }
 
 #ifdef __ANDROID__
@@ -688,8 +890,19 @@ std::vector<uint8_t> javaBytes(JNIEnv* env,jbyteArray array,jsize limit) {
 }
 #define PORTAL_NATIVE(name) Java_io_github_boulea7_photoportal_PortalXrActivity_##name
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(clearPhoto)(JNIEnv*,jclass,jlong id) { clearPhoto(id); }
+extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(beginPhotoSource)(JNIEnv*,jclass,jlong id,jboolean real) {
+    beginPhotoSource(id,real==JNI_TRUE);
+}
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(setPhysicalSource)(JNIEnv*,jclass,jlong id,jboolean real) {
     setPhysicalSource(id,real==JNI_TRUE);
+}
+extern "C" JNIEXPORT jboolean JNICALL PORTAL_NATIVE(usesScene)(JNIEnv*,jclass,jlong id) {
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+    return id==box.offered->id || id==box.active->id;
+}
+extern "C" JNIEXPORT jboolean JNICALL PORTAL_NATIVE(needsActiveSplats)(JNIEnv*,jclass,jlong id) {
+    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex);
+    return id==box.capturedId.load(std::memory_order_relaxed) && id==box.active->id && !box.active->cloud;
 }
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(submitPhoto)(JNIEnv* env,jclass,jlong id,jint w,jint h,jbyteArray a) {
     submitPhoto(id,w,h,javaBytes(env,a,128*1024*1024));
@@ -698,21 +911,18 @@ extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(submitDepth)(JNIEnv* env,jclass,
     submitDepth(id,w,h,javaBytes(env,a,32*1024*1024));
 }
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(submitSplats)(JNIEnv* env,jclass,jlong id,jbyteArray a,
-                                                              jfloat fx,jfloat fy,jfloat cx,jfloat cy,jint w,jint h) {
-    submitSplats(id,javaBytes(env,a,96*1024*1024),{w,h,fx,fy,cx,cy});
+                                                              jfloat fx,jfloat fy,jfloat cx,jfloat cy,jint w,jint h,
+                                                              jboolean onlyIfMissing) {
+    submitSplats(id,javaBytes(env,a,96*1024*1024),{w,h,fx,fy,cx,cy},onlyIfMissing==JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(submitPhase)(JNIEnv*,jclass,jlong id,jint p,jfloat x,jfloat y,jfloat t) {
     submitPhase(id,p,x,y,t);
 }
-extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(resetPhoneAlignment)(JNIEnv*,jclass) {
-    requestPhoneRealignment();
-    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex); ++box.calibrationRequest;
+extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(setDisplayAlignment)(JNIEnv*,jclass,jboolean enabled) {
+    setDisplayAlignment(enabled==JNI_TRUE);
 }
 extern "C" JNIEXPORT void JNICALL PORTAL_NATIVE(submitAlignmentHint)(JNIEnv* env,jclass,jint w,jint h,jbyteArray a) {
-    auto bytes=javaBytes(env,a,4*1024*1024);
-    if (!validImage(w,h,4,bytes.size())) return;
-    auto image=std::make_shared<Image>(Image{w,h,std::move(bytes)});
-    auto& box=inbox(); std::lock_guard<std::mutex> lock(box.mutex); box.hint=std::move(image);
+    submitAlignmentHint(w,h,javaBytes(env,a,4*1024*1024));
 }
 #undef PORTAL_NATIVE
 #endif

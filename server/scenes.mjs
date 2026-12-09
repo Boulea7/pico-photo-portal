@@ -4,9 +4,25 @@ import { open, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { HttpError, MiB, publicFile } from './io.mjs';
 
-export const sampleIds = new Set(['waterfall', 'autumn', 'snow', 'georgia']);
 const maxMetadata = 256 * 1024;
 const recordBytes = 32;
+
+export async function catalogSamples(assets) {
+  // Use the same on-disk catalog for public paths and reconstruction, including
+  // when a running relay picks up an updated set of bundled photos.
+  try {
+    const { file, size } = await publicFile(assets, 'catalog.json');
+    if (size > 64 * 1024) return [];
+    const { photos } = JSON.parse(await readFile(file, 'utf8'));
+    if (!Array.isArray(photos)) return [];
+    return photos.filter(photo =>
+      typeof photo?.id === 'string' && /^[a-z0-9_-]{1,64}$/.test(photo.id) &&
+      photo.url === `/assets/${photo.id}.jpg` &&
+      typeof photo.sha256 === 'string' && /^[a-f0-9]{64}$/.test(photo.sha256));
+  } catch {
+    return []; // Personal photos can still use the local generator while the catalog is unavailable.
+  }
+}
 
 function verify(meta, size, sha) {
   return Number.isSafeInteger(meta?.count) && meta.count > 0 &&
@@ -14,7 +30,8 @@ function verify(meta, size, sha) {
 }
 
 async function matchingSample(assets, sha, limit, budget) {
-  for (const id of sampleIds) {
+  for (const { id, sha256 } of await catalogSamples(assets)) {
+    if (sha256 !== sha) continue;
     let lease;
     try {
       const metaFile = await publicFile(assets, 'scenes', id, 'scene.json');

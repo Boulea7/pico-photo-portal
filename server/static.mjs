@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { HttpError, publicFile } from './io.mjs';
-import { sampleIds } from './scenes.mjs';
+import { catalogSamples } from './scenes.mjs';
 
 const mime = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -40,20 +40,21 @@ export async function sendFile(request, response, root, segments) {
   await pipeline(createReadStream(file, { start, end }), response);
 }
 
-export function publicAsset(parts) {
+export function publicAsset(parts, samples) {
   if (parts.length === 1) {
-    return ['catalog.json', 'room.webp'].includes(parts[0]) || [...sampleIds].some(id => parts[0] === id + '.jpg');
+    return ['catalog.json', 'room.webp'].includes(parts[0]) || samples.some(({ id }) => parts[0] === id + '.jpg');
   }
   if (parts.length === 2 && parts[0] === 'audio') {
-    return parts[1] === 'scene-audio.js' || [...sampleIds, 'grab', 'release'].some(id => parts[1] === id + '.m4a');
+    return ['scene-audio.js', 'grab.m4a', 'release.m4a'].includes(parts[1]) ||
+      samples.some(({ id }) => parts[1] === id + '.m4a');
   }
-  return parts.length === 3 && parts[0] === 'scenes' && sampleIds.has(parts[1]) &&
-    ['scene.json', 'scene.splat'].includes(parts[2]);
+  return parts.length === 3 && parts[0] === 'scenes' && ['scene.json', 'scene.splat'].includes(parts[2]) &&
+    samples.some(({ id }) => id === parts[1]);
 }
 
 export async function staticResponse(request, response, path, web, assets) {
   if (request.method !== 'GET' && request.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed');
-  if (path === '/phone' || path === '/viewer') {
+  if (path === '/phone' || path === '/viewer' || path === '/nearby') {
     response.writeHead(308, { Location: path + '/' });
     return response.end();
   }
@@ -62,7 +63,7 @@ export async function staticResponse(request, response, path, web, assets) {
   if (parts.at(-1) === '') parts[parts.length - 1] = 'index.html';
   if (parts[0] === 'assets') {
     const asset = parts.slice(1);
-    if (!publicAsset(asset)) throw new HttpError(404, 'not_found');
+    if (!publicAsset(asset, await catalogSamples(assets))) throw new HttpError(404, 'not_found');
     return sendFile(request, response, assets, asset);
   }
   return sendFile(request, response, web, parts);

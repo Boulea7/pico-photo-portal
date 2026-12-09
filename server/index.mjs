@@ -1,9 +1,10 @@
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HttpError, MemoryBudget, MiB, mimeType, readBody, readJson, sendBuffer, sendJson } from './io.mjs';
+import { HttpError, MemoryBudget, MiB, mimeType, publicFile, readBody, readJson, sendBuffer, sendJson } from './io.mjs';
 import { imageSize, photoTypes } from './images.mjs';
-import { advertise, publicBase, requestOrigin, shareOrigin } from './network.mjs';
+import { addressOrigin, advertise, localBonjourHost, publicBase, requestOrigin, shareOrigin } from './network.mjs';
+import { logNearbyFailure, NearbyBrowserPhones, nearbyBrowserRequest } from './nearby.mjs';
 import { SceneWorker } from './scenes.mjs';
 import { Sessions, digest, opaqueId } from './session.mjs';
 import { staticResponse } from './static.mjs';
@@ -57,6 +58,7 @@ export function createPortalServer(options = {}) {
   const controlBytes = Math.min(256 * 1024, Math.floor(totalBytes / 4));
   const control = new MemoryBudget(controlBytes);
   const budget = new MemoryBudget(totalBytes - controlBytes);
+  const nearby = new NearbyBrowserPhones({ budget, control, maxPhoto, limit: options.maxSessions ?? 16, ...options.nearby });
   const sessions = new Sessions(options.maxSessions ?? 16, options.ttlMs ?? 30 * 60_000);
   const worker = new SceneWorker({
     assets, budget, generator: resolve(options.generator || resolve(project, 'depth_scene/generate')),
@@ -73,6 +75,7 @@ export function createPortalServer(options = {}) {
     response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     response.setHeader('Content-Security-Policy', "object-src 'none'; base-uri 'self'; frame-ancestors 'self'");
     handle(request, response).catch(error => {
+      logNearbyFailure(request, error);
       if (response.headersSent || response.destroyed) return response.destroy();
       if (!request.complete) {
         // Discard unread bytes on this connection; never reuse it for a
@@ -86,16 +89,25 @@ export function createPortalServer(options = {}) {
     });
   });
   server.maxConnections = 96;
+  server.hasNearbyPage = async () => {
+    if (options.nearby?.enabled === false || (process.platform !== 'darwin' && !options.nearby?.register)) return false;
+    try {
+      await Promise.all([['nearby', 'index.html'], ['nearby', 'nearby.js'], ['nearby', 'nearby.css'], ['phone', 'photos.js']]
+        .map(parts => publicFile(web, ...parts)));
+      return true;
+    } catch { return false; }
+  };
   server.maxRequestsPerSocket = 1024;
   const cleanup = setInterval(() => sessions.sweep(), Math.min(options.ttlMs ?? 30_000, 30_000));
   cleanup.unref();
   server.once('close', () => {
     clearInterval(cleanup);
+    nearby.close();
     for (const session of sessions.byId.values()) sessions.remove(session);
   });
 
   async function handle(request, response) {
-    const origin = requestOrigin(request, configured);
+    const origin = requestOrigin(request, configured, nearbyBrowserRequest(request));
     if (['GET', 'HEAD', 'DELETE'].includes(request.method)) noBody(request);
     if (!request.url.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) {
       throw new HttpError(400, 'invalid_url');
@@ -107,10 +119,20 @@ export function createPortalServer(options = {}) {
       throw new HttpError(404, 'not_found');
     }
     const query = new URL(request.url, origin).searchParams;
-    if (!path.startsWith('/api/')) return staticResponse(request, response, path, web, assets);
+    if (!path.startsWith('/api/')) {
+      if (path === '/nearby/' && await server.hasNearbyPage()) response.setHeader('X-Photo-Portal-Nearby', '1');
+      return staticResponse(request, response, path, web, assets);
+    }
+    if (path === '/api/nearby' || path.startsWith('/api/nearby/')) {
+      if (query.size) throw new HttpError(400, 'unexpected_query');
+      return nearby.route(path, request, response, origin, attempt, server.address().address);
+    }
     if (path === '/api/health') {
       checkMethod(request, 'GET');
-      return sendJson(response, 200, { service: 'pico-photo-portal', version: 1 });
+      const nearbyPage = await server.hasNearbyPage();
+      return sendJson(response, 200, { service: 'pico-photo-portal', version: 1,
+        nearby: nearbyPage ? '/nearby/' : null,
+        ...(nearbyPage && server.nearbyHost ? { nearbyHost: server.nearbyHost } : {}) });
     }
     if (path === '/api/sessions') {
       checkMethod(request, 'POST');
@@ -206,16 +228,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const server = createPortalServer({
     publicUrl: process.env.PORTAL_PUBLIC_URL,
     generator: process.env.PORTAL_RECONSTRUCTION_COMMAND,
+    nearby: process.env.PORTAL_MDNS === '0' ? { enabled: false, register: (_link, _name, _port, status) => {
+      status('unavailable'); return () => {};
+    } } : undefined,
   });
   let discovery;
   server.on('error', error => {
     process.stderr.write('Photo Portal could not listen (' + (error.code || 'network_error') + ').\n');
     process.exitCode = 1;
   });
-  server.listen(port, host, () => {
+  server.listen(port, host, async () => {
     process.stdout.write('PICO Photo Portal is listening on port ' + port + '.\n');
+    const local = ['0.0.0.0', '::'].includes(server.address().address) ? '127.0.0.1' : server.address().address;
+    const base = addressOrigin(local, server.address(), publicBase(process.env.PORTAL_PUBLIC_URL));
+    process.stdout.write('手机附近发送入口 ' + base + '/nearby/\n');
     if (process.env.PORTAL_MDNS !== '0' && !['::1', 'localhost', '127.0.0.1'].includes(host)) {
-      discovery = advertise(port);
+      const present = await server.hasNearbyPage();
+      const name = present ? await localBonjourHost() : null;
+      if (server.listening) discovery = advertise(port, present, name, published => { server.nearbyHost = published; });
+      if (name) process.stdout.write('手机可收藏 http://' + name + ':' + port + '/nearby/\n');
     }
   });
   const stop = () => {

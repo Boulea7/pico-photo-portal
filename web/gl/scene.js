@@ -43,7 +43,7 @@ export function sceneEdge(u, v, depthPhase, sourceIndex) {
 }
 
 function finishRecord(data, k, index, u, v, phase, red, green, blue, alpha) {
-  data[k + 3] = clamp(phase * 0.91 + noise(index, 513) * 0.09);
+  data[k + 3] = phase;
   data[k + 10] = sceneEdge(u, v, phase, index);
   data[k + 11] = red * 256 + green;
   const z = noise(index, 7621) * 2 - 1;

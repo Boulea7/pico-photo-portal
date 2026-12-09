@@ -181,8 +181,6 @@ void Input::sampleJoints(size_t hand, XrSpace world, XrTime time, SceneInput& ou
     if (hand == 0) {
         const auto& palm = joints[XR_HAND_JOINT_PALM_EXT];
         if (!out.joints[0][XR_HAND_JOINT_PALM_EXT].tracked) return;
-        out.hasSourcePoint = true;
-        copyVector(palm.pose.position, out.sourcePoint);
         if ((palm.locationFlags & orientationTracked) != orientationTracked) return;
         out.phoneSupport.tracked = true;
         copyVector(palm.pose.position, out.phoneSupport.position);
@@ -246,7 +244,7 @@ void Input::sample(XrSpace world, XrTime time, const XrPosef& head, bool worldTr
         hasAim[i] = pose(aim_, aimSpace_[i], hands_[i], world, time, aim[i]);
     // Free up the left hand for the phone. A lone left controller remains
     // usable when no optical left palm is supporting it.
-    const size_t pointing = (!hasAim[1] && hasAim[0] && !out.hasSourcePoint) ? 0 : 1;
+    const size_t pointing = (!hasAim[1] && hasAim[0] && !out.joints[0][XR_HAND_JOINT_PALM_EXT].tracked) ? 0 : 1;
     if (hasGaze && (out.handTracked || !hasAim[pointing])) {
         writeRay(gaze, out);
         out.headAim = false;

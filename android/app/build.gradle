@@ -1,5 +1,7 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
 }
 
 def stagedAssets = layout.buildDirectory.dir('generated/portalAssets')
@@ -8,6 +10,10 @@ def stagePortalAssets = tasks.register('stagePortalAssets', Sync) {
         include 'catalog.json', '*.jpg', 'scenes/*/scene.json', 'scenes/*/scene.splat', 'audio/*.m4a'
     }
     from(rootProject.file('../web/phone')) { into 'phone' }
+    from(rootProject.file('../docs/media')) {
+        include 'naiwa*.LICENSE.txt'
+        into 'licenses'
+    }
     into stagedAssets
 }
 
@@ -32,15 +38,19 @@ android {
         applicationId 'io.github.boulea7.photoportal'
         minSdk 29
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
-        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+        versionCode 2
+        versionName '0.1.1'
+        testInstrumentationRunner = providers.gradleProperty('portalNearbyProbe').orNull == 'true' ?
+                'io.github.boulea7.photoportal.NearbyPhoneProbe' : 'android.test.InstrumentationTestRunner'
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake { arguments '-DANDROID_STL=c++_shared' }
         }
     }
-    buildFeatures { prefab true }
+    buildFeatures {
+        prefab true
+        compose true
+    }
     buildTypes {
         release {
             // Sideloaded public demos can be tested with the local SDK's debug certificate.
@@ -58,6 +68,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    kotlinOptions { jvmTarget = '17' }
     androidResources { noCompress 'splat', 'm4a', 'tflite' }
     sourceSets.main.assets.srcDir stagedAssets
     sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/depth-assets')
@@ -82,10 +93,25 @@ stagePortalAssets.configure {
 tasks.named('preBuild').configure { dependsOn stagePortalAssets, prepareDepth }
 
 dependencies {
+    implementation platform('com.pico.spatial:bom:6.3.4')
+    implementation 'com.pico.spatial.ui:foundation'
+    implementation 'com.pico.spatial.ui:platform'
+    implementation 'com.pico.spatial.ui:design'
+    implementation 'com.pico.spatial.ml:securemr'
+    implementation 'com.pico.spatial.ml:readback'
+    implementation 'androidx.activity:activity-compose:1.10.1'
     implementation 'org.khronos.openxr:openxr_loader_for_android:1.1.65'
     implementation 'com.google.zxing:core:3.4.1'
     implementation 'com.google.ai.edge.litert:litert:1.4.2'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     androidTestCompileOnly files(new File(android.sdkDirectory, 'platforms/android-35/optional/android.test.base.jar'))
+}
+
+// PICO supplies these Compose modules with support for compositor-side gaze feedback.
+configurations.configureEach {
+    exclude group: 'androidx.compose.ui', module: 'ui'
+    exclude group: 'androidx.compose.ui', module: 'ui-graphics'
+    exclude group: 'androidx.compose.ui', module: 'ui-text'
+    exclude group: 'androidx.compose.foundation', module: 'foundation'
 }

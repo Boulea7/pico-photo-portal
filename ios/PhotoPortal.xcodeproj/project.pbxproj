@@ -6,6 +6,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		46723875EB9640B39557A7A0 /* PhotoFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D5E169A19842069C673DDB /* PhotoFrame.swift */; };
+		85CF92A2AEC443C8B662D5CD /* SharedPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F939A207FB4A8F9625904E /* SharedPhoto.swift */; };
+		CA99EA95BAD84EA39A403492 /* SharedPhoto.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F939A207FB4A8F9625904E /* SharedPhoto.swift */; };
+		DE6D97BF1FC4444C988830EE /* NearbyInvitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 242CE79CCBE34C7D8578B6B8 /* NearbyInvitation.swift */; };
+		158DD49B9AEA4A54BF096F42 /* NearbyPhone.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B6B5BF958DD45498BD629B4 /* NearbyPhone.swift */; };
 		FC7CFA479D317924C8AFAEC4 /* PhotoPortalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DFE177FEC6ED7E87AA15C1D /* PhotoPortalApp.swift */; };
 		56A83306C8CC7E52A99130F0 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88FCD40BE73180214FBBFE5D /* PairingView.swift */; };
 		88EAB35D96A9A676E2588E37 /* RelayDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C148752BAE0721CBB0D3E8C /* RelayDiscovery.swift */; };
@@ -32,6 +37,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A8D5E169A19842069C673DDB /* PhotoFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoFrame.swift; sourceTree = "<group>"; };
+		67F939A207FB4A8F9625904E /* SharedPhoto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPhoto.swift; sourceTree = "<group>"; };
+		242CE79CCBE34C7D8578B6B8 /* NearbyInvitation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyInvitation.swift; sourceTree = "<group>"; };
+		7B6B5BF958DD45498BD629B4 /* NearbyPhone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NearbyPhone.swift; sourceTree = "<group>"; };
 		4DFE177FEC6ED7E87AA15C1D /* PhotoPortalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoPortalApp.swift; sourceTree = "<group>"; };
 		88FCD40BE73180214FBBFE5D /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		4C148752BAE0721CBB0D3E8C /* RelayDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayDiscovery.swift; sourceTree = "<group>"; };
@@ -56,6 +65,9 @@
 /* Begin PBXGroup section */
 		0D04BFEB7D64B71C74FC925C /* App */ = {isa = PBXGroup; children = (
 				4DFE177FEC6ED7E87AA15C1D /* PhotoPortalApp.swift */,
+				A8D5E169A19842069C673DDB /* PhotoFrame.swift */,
+				242CE79CCBE34C7D8578B6B8 /* NearbyInvitation.swift */,
+				7B6B5BF958DD45498BD629B4 /* NearbyPhone.swift */,
 				88FCD40BE73180214FBBFE5D /* PairingView.swift */,
 				4C148752BAE0721CBB0D3E8C /* RelayDiscovery.swift */,
 				CA9DE65A6D8F13441227D69B /* QRScanner.swift */,
@@ -68,6 +80,7 @@
 			); path = Share; sourceTree = "<group>"; };
 		E3C4B39D6D5013477C98CD58 /* Shared */ = {isa = PBXGroup; children = (
 				181E0B82E4B31C3631D273E0 /* Relay.swift */,
+				67F939A207FB4A8F9625904E /* SharedPhoto.swift */,
 				2D2872FE14013723F41F2C4A /* PairingStore.swift */,
 				4F6AA2DA3C448D68F536403F /* PhotoPreparation.swift */,
 				358306C268764E7C0650CBC9 /* PhotoPortal.entitlements */,
@@ -106,7 +119,7 @@
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		E73C023A2E8E90349BB4D853 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {940E3B4A96649506A81ABA92 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.Keychain = {enabled = 1; }; }; }; A2D39C71404C5B6596FE6A22 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.Keychain = {enabled = 1; }; }; };}; }; buildConfigurationList = D6E0701391C4EE3BD714583C /* Project configurations */; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh_CN; hasScannedForEncodings = 0; knownRegions = (zh_CN, en, Base, ); mainGroup = 4813494D137E1631BBA301D5 /* Project */; productRefGroup = 0A3E27B8CA818264D75C8D81 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (
+		E73C023A2E8E90349BB4D853 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = {940E3B4A96649506A81ABA92 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.ApplicationGroups = {enabled = 1; }; com.apple.Keychain = {enabled = 1; }; }; }; A2D39C71404C5B6596FE6A22 = {CreatedOnToolsVersion = 16.0; SystemCapabilities = {com.apple.ApplicationGroups = {enabled = 1; }; com.apple.Keychain = {enabled = 1; }; }; };}; }; buildConfigurationList = D6E0701391C4EE3BD714583C /* Project configurations */; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh_CN; hasScannedForEncodings = 0; knownRegions = (zh_CN, en, Base, ); mainGroup = 4813494D137E1631BBA301D5 /* Project */; productRefGroup = 0A3E27B8CA818264D75C8D81 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (
 				940E3B4A96649506A81ABA92 /* PhotoPortal */,
 				A2D39C71404C5B6596FE6A22 /* PhotoPortalShare */,
 			); };
@@ -115,16 +128,21 @@
 /* Begin PBXSourcesBuildPhase section */
 		8216B2D12A4F8F1323BC6F72 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 				FC7CFA479D317924C8AFAEC4 /* PhotoPortalApp.swift in Sources */,
+				46723875EB9640B39557A7A0 /* PhotoFrame.swift in Sources */,
+				DE6D97BF1FC4444C988830EE /* NearbyInvitation.swift in Sources */,
+				158DD49B9AEA4A54BF096F42 /* NearbyPhone.swift in Sources */,
 				56A83306C8CC7E52A99130F0 /* PairingView.swift in Sources */,
 				88EAB35D96A9A676E2588E37 /* RelayDiscovery.swift in Sources */,
 				214455680D87582CEE60B7FB /* QRScanner.swift in Sources */,
 				A322EDA00BD09C001D59F56E /* Relay.swift in Sources */,
+				CA99EA95BAD84EA39A403492 /* SharedPhoto.swift in Sources */,
 				446C3C717F5BF2949D58F906 /* PairingStore.swift in Sources */,
 				FDBA6F2A4CC025B5A1602817 /* PhotoPreparation.swift in Sources */,
 			); runOnlyForDeploymentPostprocessing = 0; };
 		CB7909E25C8D6B8F7853FE7A /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
 				3568103C2D3A858928AE546A /* ShareViewController.swift in Sources */,
 				525BF860814073D5390042AA /* Relay.swift in Sources */,
+				85CF92A2AEC443C8B662D5CD /* SharedPhoto.swift in Sources */,
 				CFA33F77F9FAA121B1E1215D /* PairingStore.swift in Sources */,
 				5FE4DD15045AFA02AFF8DA91 /* PhotoPreparation.swift in Sources */,
 			); runOnlyForDeploymentPostprocessing = 0; };
@@ -180,12 +198,12 @@
 		433548979C024CC63B5F3B8D /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				ONLY_ACTIVE_ARCH = YES;
 				PORTAL_BUNDLE_ID = app.photoportal.ios;
 				SDKROOT = iphoneos;
@@ -199,11 +217,11 @@
 		B800A40FDE6F0A0218D9BCD2 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PORTAL_BUNDLE_ID = app.photoportal.ios;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

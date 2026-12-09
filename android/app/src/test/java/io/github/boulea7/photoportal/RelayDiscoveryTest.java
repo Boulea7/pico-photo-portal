@@ -29,4 +29,15 @@ public class RelayDiscoveryTest {
         assertFalse(nearby.resolved(second, "one-origin"));
         assertTrue(nearby.addresses().isEmpty());
     }
+
+    @Test public void verifiedBonjourNamesAreListedFirstAndDisappearWithTheirService() {
+        RelayDiscovery.Directory nearby = new RelayDiscovery.Directory();
+        nearby.found("numeric", null).browserPage = "http://192.168.1.12:8787/nearby/";
+        nearby.found("named", null).browserPage = "http://Family-Mac.local:8791/nearby/";
+        nearby.found("old-relay", null);
+        assertEquals("http://Family-Mac.local:8791/nearby/", nearby.browserPages().iterator().next());
+        assertEquals(2, nearby.browserPages().size());
+        nearby.lost("named");
+        assertEquals(java.util.Collections.singleton("http://192.168.1.12:8787/nearby/"), nearby.browserPages());
+    }
 }

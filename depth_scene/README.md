@@ -1,6 +1,6 @@
 # Local photo reconstruction
 
-The relay worker turns one JPEG, PNG or WebP into camera-aligned 3D Gaussians. It runs Depth Anything V2 Small on the host CPU and builds a thin anisotropic surface from the estimated inverse depth and the original photo colors. The four bundled scenes can be opened directly.
+The desktop relay turns one JPEG, PNG or WebP into camera-aligned 3D Gaussians. It matches incoming photo bytes against the sample catalog by SHA-256. Bundled photos open with their precomputed geometry. For other photos, the worker runs Depth Anything V2 Small on the host CPU and builds a thin anisotropic surface from the estimated inverse depth and original colors. [Sample catalog](../assets/catalog.json)
 
 ## Install and run
 
@@ -26,11 +26,13 @@ Each 32-byte record consists of the following fields. Float values are little en
 | 24 | 4 × uint8 | Straight sRGB red, green, blue and opacity |
 | 28 | 4 × uint8 | W, X, Y, Z quaternion. Subtract 128 from each component and normalize |
 
-`camera.width` and `camera.height` describe the EXIF-oriented original image. Pixel-center indices start at zero. Project a center using `u = fx*x/z + cx` and `v = fy*y/z + cy`. The front grid samples pixel-area colors after sRGB conversion. The two tangent axes come from the 3D derivatives of the observed surface. A limited one-sided derivative at a depth jump prevents a single elongated Gaussian from crossing the silhouette. A narrow strip behind an occluding edge reuses visible far-side colors. Records are ordered from far to near for the original camera.
+`camera.width` and `camera.height` describe the EXIF-oriented original image. Pixel-center indices start at zero. Project a center using `u = fx*x/z + cx` and `v = fy*y/z + cy`. A valid 35 mm-equivalent focal length in EXIF supplies the focal estimate. Otherwise the worker assumes a 64° field of view on the long image axis. The metadata records which estimate was used in `provenance.cameraIntrinsics`.
+
+The front grid samples pixel-area colors after sRGB conversion. Where the predicted depth changes sharply, photo colors help weight nearby depth samples. Within a layer, the worker smooths small variations before estimating surface orientation. The two tangent axes come from the 3D derivatives of the observed surface. A limited one-sided derivative at a depth jump prevents a single elongated Gaussian from crossing the silhouette. A narrow strip behind an occluding edge reuses visible far-side colors. Records are ordered from far to near for the original camera. [Reprojection checks](tests/test_edges.py)
 
 `sourceSha256` hashes the exact input file bytes. `splatSha256` hashes the binary body. `count` is the emitted record count, and `sourceCount` includes eligible occlusion samples before the budget cap. Bounds enclose splat centers. The three depth percentiles cover all emitted records. Provenance includes the weights digest and the observed and extrapolated record counts.
 
-Depth is relative. A fixed 64° field of view on the long image axis and a nominal 1.25–7 m depth range make small viewpoint shifts visible. The focal length, physical distances and hidden surfaces have no measurements in the input. An image with constant predicted depth yields a plane. Large head translations or rotations can reveal holes, particularly in fine silhouettes, reflections and translucent water. A missing or corrupt checkpoint returns an error to the relay. The viewer can still display the source photo.
+Depth is relative. The nominal 1.25–7 depth range makes small viewpoint shifts visible. Physical distances and hidden surfaces must be estimated from the single view. An image with constant predicted depth yields a plane. Large head translations or rotations can reveal holes, particularly in fine silhouettes, reflections and translucent water. A missing or corrupt checkpoint returns an error to the relay. The viewer can still display the source photo.
 
 ## Model attribution
 

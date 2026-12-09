@@ -43,10 +43,12 @@ public class GaussianSurfaceTest {
         assertEquals(DeviceDepth.hex(DeviceDepth.digest().digest(scene.splat)), info.getString("splatSha256"));
         assertEquals(color.length * 32, scene.splat.length);
         ByteBuffer data = ByteBuffer.wrap(scene.splat).order(ByteOrder.LITTLE_ENDIAN);
+        float[] orderedDepths = new float[color.length];
         for (int y = 0; y < side; y++) {
             for (int x = 0; x < side; x++) {
                 int i = (y * side + x) * 32;
                 double gx = data.getFloat(i), gy = data.getFloat(i + 4), z = data.getFloat(i + 8);
+                orderedDepths[y * side + x] = (float) z;
                 assertEquals((x + .5) * width / side - .5, gx * camera.focal / z + camera.cx, 1e-4);
                 assertEquals((y + .5) * height / side - .5, gy * camera.focal / z + camera.cy, 1e-4);
                 assertTrue(data.getFloat(i + 12) >= .999f * data.getFloat(i + 16));
@@ -63,7 +65,30 @@ public class GaussianSurfaceTest {
         assertTrue(cov[2] < -1e-5);
         assertTrue(cov[4] < -1e-6);
         assertTrue(data.getFloat(8) > 4 * data.getFloat(scene.splat.length - 32 + 8));
-        assertTrue(info.getJSONObject("depth").getDouble("p95") > 2 * info.getJSONObject("depth").getDouble("p05"));
+        Arrays.sort(orderedDepths);
+        JSONObject summary = info.getJSONObject("depth");
+        for (int percent : new int[]{5, 50, 95}) {
+            double index = percent * (orderedDepths.length - 1) / 100.0;
+            int lower = (int) index;
+            double expected = orderedDepths[lower] + (index - lower) * (orderedDepths[lower + 1] - orderedDepths[lower]);
+            assertEquals(expected, summary.getDouble(percent == 5 ? "p05" : "p" + percent), 1e-6);
+        }
+    }
+
+    @Test public void tangentFootprintNarrowsOnlyAcrossTheDepthBoundary() throws Exception {
+        int side = 32;
+        int[] colors = new int[side * side];
+        Arrays.fill(colors, 0xff333333);
+        float[] inverse = new float[colors.length];
+        for (int i = 0; i < inverse.length; i++) inverse[i] = i % side < side / 2 ? 1 : 0;
+        GaussianSurface.Camera camera = new GaussianSurface.Camera(side, side, 0);
+        MidasDepth.Prediction model = new MidasDepth.Prediction(inverse, colors, side, "fixture");
+        DeviceDepth.Scene scene = GaussianSurface.build(camera, colors, side, side, model, SOURCE, job());
+        ByteBuffer data = ByteBuffer.wrap(scene.splat).order(ByteOrder.LITTLE_ENDIAN);
+        double[] edge = covariance(data, (side + side / 2 - 1) * 32);
+        double[] plane = covariance(data, (side + side / 2 - 2) * 32);
+        assertEquals(.77, Math.sqrt(edge[0] / plane[0]), .01);
+        assertEquals(1., Math.sqrt(edge[3] / plane[3]), .01);
     }
 
     private static double[] covariance(ByteBuffer data, int start) {

@@ -1,4 +1,5 @@
 #include "environment_depth.h"
+#include "xr_passthrough.h"
 
 #include <EGL/eglext.h>
 #include <algorithm>
@@ -29,6 +30,189 @@ void checkGl(const char* message) {
     const GLenum error = glGetError();
     require(error == GL_NO_ERROR, std::string(message) + " GL error " + std::to_string(error));
 }
+
+namespace room {
+const auto camera = reinterpret_cast<XrPassthroughFB>(6);
+const auto layer = reinterpret_cast<XrPassthroughLayerFB>(7);
+bool cameraOpen = false, layerOpen = false, layerStyled = false, denyLayer = false, missingLayerFunction = false;
+bool missingStyleFunction = false;
+XrResult cameraCreateResult = XR_SUCCESS, layerCreateResult = XR_SUCCESS;
+XrResult styleResult = XR_SUCCESS;
+XrResult submitResult = XR_SUCCESS;
+unsigned starts = 0;
+XrEnvironmentBlendMode submittedMode{};
+std::vector<XrStructureType> submittedLayers;
+
+XrResult XRAPI_CALL create(XrSession s, const XrPassthroughCreateInfoFB* info, XrPassthroughFB* out) {
+    require(s == session && !cameraOpen && info->flags == XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB,
+            "running passthrough at creation");
+    if (XR_FAILED(cameraCreateResult)) return cameraCreateResult;
+    *out = camera;
+    cameraOpen = true;
+    ++starts;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL createLayer(XrSession s, const XrPassthroughLayerCreateInfoFB* info, XrPassthroughLayerFB* out) {
+    require(s == session && cameraOpen && info->passthrough == camera &&
+            info->purpose == XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB &&
+            info->flags == XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB, "running reconstruction layer");
+    if (denyLayer) return XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB;
+    if (XR_FAILED(layerCreateResult)) return layerCreateResult;
+    *out = layer;
+    layerOpen = true;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL setStyle(XrPassthroughLayerFB l, const XrPassthroughStyleFB* style) {
+    require(l == layer && layerOpen && style->type == XR_TYPE_PASSTHROUGH_STYLE_FB && !style->next &&
+            style->textureOpacityFactor == 1.f && style->edgeColor.a == 0.f,
+            "full-opacity reconstruction without edge enhancement");
+    if (XR_FAILED(styleResult)) return styleResult;
+    layerStyled = true;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL destroyLayer(XrPassthroughLayerFB l) {
+    require(l == layer && layerOpen, "destroy the active camera layer");
+    layerOpen = false;
+    layerStyled = false;
+    return XR_SUCCESS;
+}
+XrResult XRAPI_CALL destroy(XrPassthroughFB p) {
+    require(p == camera && cameraOpen && !layerOpen, "destroy camera after layer");
+    cameraOpen = false;
+    return XR_SUCCESS;
+}
+
+void verify() {
+    using portal::xr::Passthrough;
+    constexpr auto alpha = XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND, opaque = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    XrFrameState frame{XR_TYPE_FRAME_STATE};
+    frame.shouldRender = XR_TRUE;
+    frame.predictedDisplayTime = timeBase;
+    XrCompositionLayerProjection scene{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    scene.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    scene.space = local;
+    const auto fails = [](auto operation, const char* reason) {
+        try { operation(); }
+        catch (const std::runtime_error& error) {
+            require(std::strstr(error.what(), reason) != nullptr, error.what());
+            return;
+        }
+        throw std::runtime_error("Expected passthrough error");
+    };
+
+    Passthrough room;
+    fails([&] { room.configure(instance, {opaque}, false); }, "未提供");
+    fails([&] { room.configure(instance, {XR_ENVIRONMENT_BLEND_MODE_ADDITIVE}, false); }, "未提供");
+    missingLayerFunction = true;
+    fails([&] { room.configure(instance, {opaque}, true); }, "未提供");
+    room.configure(instance, {opaque, alpha}, true);
+    require(room.mode() == alpha && !room.hasUnderlay(), "core alpha when an FB entry point is missing");
+    missingLayerFunction = false;
+    room.configure(instance, {alpha}, false);
+    room.activate(session);
+    require(room.endFrame(session, frame, &scene) && submittedMode == alpha &&
+            submittedLayers == std::vector<XrStructureType>{scene.type} && !cameraOpen, "core alpha passthrough");
+    submitResult = XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED;
+    fails([&] { room.endFrame(session, frame, &scene); }, "未能合成");
+    submitResult = XR_SUCCESS;
+
+    room.configure(instance, {opaque, alpha}, true);
+    room.activate(session);
+    require(room.mode() == opaque && room.hasUnderlay() && cameraOpen && layerOpen && layerStyled,
+            "Swan must start the reconstruction underlay before its first scene frame");
+    require(room.endFrame(session, frame, &scene) && submittedMode == opaque && submittedLayers ==
+            std::vector<XrStructureType>{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB, scene.type}, "underlay precedes scene");
+    require(room.endFrame(session, frame, nullptr) && submittedLayers ==
+            std::vector<XrStructureType>{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB}, "room while waiting for valid views");
+    frame.shouldRender = XR_FALSE;
+    require(room.endFrame(session, frame, &scene) && submittedLayers.empty(), "no layers when runtime suppresses render");
+    frame.shouldRender = XR_TRUE;
+    const unsigned startsBeforeInterruption = starts;
+    room.restart(session);
+    const auto now = std::chrono::steady_clock::now();
+    const auto second = std::chrono::seconds(1);
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB, true);
+    require(!room.canProject(true, now) && room.endFrame(session, frame, &scene) &&
+            submittedLayers == std::vector<XrStructureType>{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB},
+            "recovering camera preserves the room handle and suppresses virtual objects");
+    submitResult = XR_ERROR_LAYER_INVALID;
+    require(!room.endFrame(session, frame, &scene), "rejected recovery frame must not tear down the session");
+    submitResult = XR_SUCCESS;
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RESTORED_ERROR_BIT_FB, true);
+    require(room.canProject(true, now + second) && room.endFrame(session, frame, &scene) &&
+            submittedLayers == std::vector<XrStructureType>{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB, scene.type} &&
+            starts == startsBeforeInterruption + 1, "a later RESTORED event resumes the same scene and camera");
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB, true);
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB, true);
+    require(room.canProject(true) && layerOpen && starts == startsBeforeInterruption + 2,
+            "reinit during recovery replaces only the camera");
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB, true);
+    require(!room.canProject(true, now) && !room.canProject(false, now + second) &&
+            !room.canProject(true, now + 30 * second), "time spent in the shell does not expire recovery");
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB, true);
+    require(!room.canProject(true, now + 33 * second), "allow time for a later RESTORED event");
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_RECOVERABLE_ERROR_BIT_FB |
+                               XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB, true);
+    fails([&] { room.canProject(true, now + 34 * second); }, "未能恢复");
+    fails([&] { room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB, true); }, "停止");
+    room.release();
+    require(!cameraOpen && !layerOpen, "release camera and layer");
+
+    room.configure(instance, {opaque, alpha}, true);
+    styleResult = XR_ERROR_FEATURE_UNSUPPORTED;
+    room.activate(session);
+    require(cameraOpen && layerOpen && !layerStyled && room.endFrame(session,frame,&scene) && submittedMode==opaque &&
+            submittedLayers==std::vector<XrStructureType>{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB, scene.type},
+            "B3110 style -8 must preserve both the running camera and scene in the first frame");
+    styleResult = XR_SUCCESS;
+    submitResult = XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED;
+    require(!room.endFrame(session,frame,&scene) && room.mode()==alpha && !cameraOpen && !layerOpen,
+            "compositor rejecting the explicit mode enables its advertised alpha mode");
+    submitResult = XR_SUCCESS;
+    room.stateChanged(session, XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB, true);
+    require(room.endFrame(session,frame,&scene) && submittedMode==alpha &&
+            submittedLayers==std::vector<XrStructureType>{scene.type}, "late FB events cannot end the core scene");
+
+    missingStyleFunction = true;
+    room.configure(instance, {opaque}, true);
+    room.activate(session);
+    require(room.endFrame(session,frame,&scene) && submittedMode==opaque && room.hasUnderlay() && !layerStyled,
+            "a runtime with no styling API can still provide real reconstruction");
+    room.release();
+    missingStyleFunction = false;
+
+    room.configure(instance, {opaque, alpha}, true);
+    cameraCreateResult = XR_ERROR_FEATURE_UNSUPPORTED;
+    room.activate(session);
+    require(room.mode()==alpha && !cameraOpen && room.endFrame(session,frame,&scene), "unsupported feature falls back");
+    cameraCreateResult = XR_SUCCESS;
+    room.configure(instance, {opaque, alpha}, true);
+    layerCreateResult = XR_ERROR_FEATURE_UNSUPPORTED;
+    room.activate(session);
+    require(!cameraOpen && !layerOpen && room.mode()==alpha && room.endFrame(session,frame,&scene),
+            "unsupported reconstruction releases the partial feature and presents the scene");
+    room.configure(instance, {opaque}, true);
+    fails([&] { room.activate(session); }, "创建环境透视图层");
+    require(!cameraOpen && !layerOpen,"no empty opaque frame when core alpha is absent");
+    layerCreateResult = XR_SUCCESS;
+
+    room.configure(instance, {opaque, alpha}, true);
+    denyLayer = true;
+    fails([&] { room.activate(session); }, "拒绝");
+    fails([&] { room.endFrame(session, frame, &scene); }, "正在运行");
+    require(!room.hasUnderlay() && !cameraOpen && !layerOpen, "clean up partial startup after camera denial");
+    denyLayer = false;
+    styleResult = XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB;
+    fails([&] { room.activate(session); }, "拒绝");
+    fails([&] { room.endFrame(session, frame, &scene); }, "正在运行");
+    require(!room.hasUnderlay() && !cameraOpen && !layerOpen, "clean up an unusable reconstruction layer");
+    styleResult = XR_SUCCESS;
+    room.activate(session);
+    require(room.hasUnderlay(), "start cleanly after previous activation failed");
+    room.release();
+    std::cout << "Explicit FB camera underlay, opacity, composition order, core alpha fallback, denial and recovery passed.\n";
+}
+}  // namespace room
 
 struct Camera {
     double x, y, z, yaw;
@@ -419,16 +603,41 @@ extern "C" XRAPI_ATTR XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance i, co
         {"xrDestroyEnvironmentDepthSwapchainMETA",reinterpret_cast<PFN_xrVoidFunction>(destroyChain)},
         {"xrGetEnvironmentDepthSwapchainStateMETA",reinterpret_cast<PFN_xrVoidFunction>(state)},
         {"xrEnumerateEnvironmentDepthSwapchainImagesMETA",reinterpret_cast<PFN_xrVoidFunction>(images)},
-        {"xrAcquireEnvironmentDepthImageMETA",reinterpret_cast<PFN_xrVoidFunction>(acquire)}
+        {"xrAcquireEnvironmentDepthImageMETA",reinterpret_cast<PFN_xrVoidFunction>(acquire)},
+        {"xrCreatePassthroughFB",reinterpret_cast<PFN_xrVoidFunction>(room::create)},
+        {"xrDestroyPassthroughFB",reinterpret_cast<PFN_xrVoidFunction>(room::destroy)},
+        {"xrCreatePassthroughLayerFB",reinterpret_cast<PFN_xrVoidFunction>(room::createLayer)},
+        {"xrDestroyPassthroughLayerFB",reinterpret_cast<PFN_xrVoidFunction>(room::destroyLayer)},
+        {"xrPassthroughLayerSetStyleFB",reinterpret_cast<PFN_xrVoidFunction>(room::setStyle)}
     };
     for (const auto& entry : entries) {
-        if (std::strcmp(entry.name,name) == 0 && !(mock.skipMethod && std::strcmp(name,entries[8].name) == 0)) {
+        if (std::strcmp(entry.name,name) == 0 && !(mock.skipMethod && std::strcmp(name,entries[8].name) == 0) &&
+            !(room::missingLayerFunction && std::strcmp(name, "xrCreatePassthroughLayerFB") == 0) &&
+            !(room::missingStyleFunction && std::strcmp(name, "xrPassthroughLayerSetStyleFB") == 0)) {
             *out = entry.function;
             return XR_SUCCESS;
         }
     }
     *out = nullptr;
     return XR_ERROR_FUNCTION_UNSUPPORTED;
+}
+extern "C" XRAPI_ATTR XrResult XRAPI_CALL xrEndFrame(XrSession s, const XrFrameEndInfo* end) {
+    require(s == session && end->displayTime == timeBase && end->type == XR_TYPE_FRAME_END_INFO, "frame identity");
+    room::submittedMode = end->environmentBlendMode;
+    room::submittedLayers.clear();
+    for (uint32_t i = 0; i < end->layerCount; ++i) {
+        const auto* item = end->layers[i];
+        room::submittedLayers.push_back(item->type);
+        if (item->type == XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB) {
+            const auto* background = reinterpret_cast<const XrCompositionLayerPassthroughFB*>(item);
+            require(background->space == XR_NULL_HANDLE && background->layerHandle == room::layer && room::layerOpen &&
+                    background->flags == XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT,
+                    "runtime-owned reconstruction underlay");
+        } else if (item->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION) {
+            require(item->space == local, "restored projection keeps its original space");
+        }
+    }
+    return room::submitResult;
 }
 extern "C" int __android_log_print(int, const char*, const char* format, ...) {
     va_list args;
@@ -438,8 +647,9 @@ extern "C" int __android_log_print(int, const char*, const char* format, ...) {
     std::fputc('\n',stderr);
     return count;
 }
+void verifyOpticalPickup();
 int main() {
-    try { verify(); }
+    try { room::verify(); verifyOpticalPickup(); verify(); }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
     return 0;
 }

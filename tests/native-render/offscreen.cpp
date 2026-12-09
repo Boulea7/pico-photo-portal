@@ -5,6 +5,7 @@
 #include <GLES3/gl3.h>
 
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -31,8 +32,9 @@ void checkGl(const char* operation) {
     }
 }
 
-Matrix view(float x) {
-    return {1,0,0,0, 0,1,0,0, 0,0,1,0, -x,0,0,1};
+Matrix view(float x, float yaw=0) {
+    const float c=std::cos(yaw), s=std::sin(yaw);
+    return {c,0,s,0, 0,1,0,0, -s,0,c,0, -x*c,0,-x*s,1};
 }
 
 // Parallel eye axes with an independently supplied horizontal principal point.
@@ -92,14 +94,15 @@ struct Offscreen {
         checkGl("offscreen context");
     }
 
-    void readEye(portal::SceneRenderer& renderer, float eyeX, float horizontalOffset, const std::string& path) const {
+    void readEye(portal::SceneRenderer& renderer, float eyeX, float horizontalOffset, const std::string& path,
+                 bool depthCovered) const {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glViewport(0, 0, w, h);
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glClearColor(0, 0, 0, 0);
-        glClearDepthf(1);
+        glClearDepthf(depthCovered ? 0.f : 1.f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         renderer.drawEye(view(eyeX).data(), projection(horizontalOffset).data(), w, h);
         checkGl("drawEye");
@@ -168,6 +171,9 @@ void run(const std::string& dir) {
     portal::submitPhoto(sceneId, photoWidth, photoHeight, bytes(dir + "/photo.rgba"));
     portal::setPhysicalSource(sceneId, true);
     portal::submitSplats(sceneId, bytes(dir + "/scene.splat"), camera);
+    portal::OpticalCaptureStage captureStage=portal::OpticalCaptureStage::Off;
+    portal::PhonePlane capturePlane;
+    int64_t capturedId=0;
     std::cout << "ready " << glGetString(GL_RENDERER) << " | " << glGetString(GL_VERSION) << std::endl;
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -179,13 +185,72 @@ void run(const std::string& dir) {
             int phase;
             float progress;
             require(bool(command >> phase >> progress), "phase arguments");
-            portal::submitPhase(sceneId, phase, .5f, .5f, progress);
+            int64_t target;
+            portal::submitPhase(command >> target ? target : sceneId, phase, .5f, .5f, progress);
+        } else if (op == "offer") {
+            int64_t target;
+            int width, height, r, g, b;
+            require(bool(command >> target >> width >> height >> r >> g >> b) &&
+                    width>0 && height>0 && width<=256 && height<=256, "photo offer arguments");
+            std::vector<uint8_t> image(width*height*4,255);
+            for (size_t i=0; i<image.size(); i+=4) {
+                image[i]=uint8_t(r); image[i+1]=uint8_t(g); image[i+2]=uint8_t(b);
+            }
+            portal::setPhysicalSource(target,true);
+            portal::submitPhoto(target,width,height,std::move(image));
+        } else if (op == "splats" || op == "fallback") {
+            int64_t target;
+            require(bool(command >> target), "splat target");
+            auto records=bytes(dir + "/scene.splat");
+            if (op=="fallback") {
+                for (size_t i=0; i+32<=records.size(); i+=32) {
+                    records[i+24]=245; records[i+25]=12; records[i+26]=238;
+                }
+            }
+            portal::submitSplats(target,std::move(records),camera,op=="fallback");
+        } else if (op == "clear") {
+            int64_t target;
+            require(bool(command >> target), "clear target");
+            portal::clearPhoto(target);
+        } else if (op == "carrier") {
+            int64_t target;
+            bool fromPhone;
+            require(bool(command >> target >> fromPhone), "physical carrier arguments");
+            portal::setPhysicalSource(target,fromPhone);
+        } else if (op == "begin-source") {
+            int64_t target;
+            bool physical;
+            require(bool(command >> target >> physical),"begin source arguments");
+            portal::beginPhotoSource(target,physical);
+        } else if (op == "capture") {
+            int stage;
+            require(bool(command >> stage >> capturedId >> capturePlane.center[0] >> capturePlane.center[1]
+                    >> capturePlane.center[2] >> capturePlane.widthM >> capturePlane.heightM) &&
+                    stage>=0 && stage<=4,"capture stage and plane");
+            captureStage=static_cast<portal::OpticalCaptureStage>(stage);
+        } else if (op == "preview") {
+            int width,height;
+            require(bool(command >> width >> height),"crop dimensions");
+            portal::submitOpticalPreview(width,height,width ? bytes(dir+"/preview.rgba") : std::vector<uint8_t>{});
+        } else if (op == "align") {
+            bool enabled;
+            require(bool(command >> enabled), "alignment mode");
+            portal::setDisplayAlignment(enabled);
+        } else if (op == "guide-image") {
+            int width,height;
+            require(bool(command >> width >> height), "guide image dimensions");
+            portal::submitAlignmentHint(width,height,bytes(dir + "/guide.rgba"));
+        } else if (op == "guide") {
+            const char* hint=renderer.pollAlignmentHint();
+            std::cout << "guide " << (hint ? hint : "") << std::endl;
+            continue;
         } else if (op == "frame") {
             double timestamp;
             float head;
             int withHand = 0, aimAtPhone = 0;
             Point jointOrigin{};
             portal::SceneInput input;
+            input.opticalCaptureStage=captureStage; input.opticalSceneId=capturedId; input.opticalCapturePlane=capturePlane;
             require(bool(command >> timestamp >> head >> input.passthrough >> input.hasGrabPoint >>
                     input.grabPoint[0] >> input.grabPoint[1] >> input.grabPoint[2] >>
                     withHand >> jointOrigin[0] >> jointOrigin[1] >> jointOrigin[2] >>
@@ -197,8 +262,17 @@ void run(const std::string& dir) {
                 input.aimDirection[1] = -.18f;
                 input.aimDirection[2] = -.46f;
             }
+            float yaw=0;
+            bool withPalm=false;
+            command >> yaw >> input.syntheticHandset >> withPalm;
+            if (withPalm) {
+                require(bool(command >> input.sourcePoint[0] >> input.sourcePoint[1] >> input.sourcePoint[2]),"left palm");
+                input.hasSourcePoint=input.phoneSupport.tracked=input.joints[0][0].tracked=true;
+                std::copy_n(input.sourcePoint,3,input.phoneSupport.position);
+                std::copy_n(input.sourcePoint,3,input.joints[0][0].position);
+            }
             if (withHand) setHand(input, jointOrigin);
-            renderer.beginFrame(view(head).data(), timestamp, input);
+            renderer.beginFrame(view(head,yaw).data(), timestamp, input);
             checkGl("beginFrame");
         } else if (op == "events") {
             portal::SceneGesture event;
@@ -211,7 +285,9 @@ void run(const std::string& dir) {
         } else if (op == "eye") {
             float x, offset;
             require(bool(command >> x >> offset), "eye arguments");
-            graphics.readEye(renderer, x, offset, dir + "/eye.rgba");
+            bool depthCovered=false;
+            command >> depthCovered;
+            graphics.readEye(renderer, x, offset, dir + "/eye.rgba",depthCovered);
         } else {
             throw std::runtime_error("unknown frame command");
         }

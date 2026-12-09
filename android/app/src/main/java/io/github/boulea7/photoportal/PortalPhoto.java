@@ -16,10 +16,16 @@ import java.nio.charset.StandardCharsets;
 final class PortalPhoto {
     final String id, title, image, geometry;
     final boolean asset;
+    final boolean windowCrop;
     final long generation;
     final String remoteId;
 
     PortalPhoto(String id, String title, String image, String geometry, boolean asset, long generation, String remoteId) {
+        this(id, title, image, geometry, asset, generation, remoteId, false);
+    }
+
+    PortalPhoto(String id, String title, String image, String geometry, boolean asset, long generation, String remoteId,
+                boolean windowCrop) {
         this.id = id;
         this.title = title;
         this.image = image;
@@ -27,10 +33,11 @@ final class PortalPhoto {
         this.asset = asset;
         this.generation = generation;
         this.remoteId = remoteId;
+        this.windowCrop = windowCrop;
     }
 
     PortalPhoto withGeometry(String base) {
-        return new PortalPhoto(id, title, image, base, asset, generation, remoteId);
+        return new PortalPhoto(id, title, image, base, asset, generation, remoteId, windowCrop);
     }
 
     Bitmap decode(Context context, int maxSide) throws IOException {

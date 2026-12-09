@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -10,13 +11,13 @@ import tempfile
 import unittest
 
 import numpy as np
-from PIL import Image
+from PIL import ExifTags, Image
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 from generate import read_photo, write_directory
 from model_files import FILES, model_directory
-from surface import ROW, background_support, build_scene, grid_dimensions, observed_splats
+from surface import ROW, background_support, build_scene, grid_dimensions, observed_splats, photo_focal_length
 
 
 class SurfaceTests(unittest.TestCase):
@@ -63,12 +64,18 @@ class SurfaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "visible"):
             build_scene(Image.new("RGBA", (8, 8)), np.ones((4, 4), np.float32), "abc")
 
-    def test_applies_exif_orientation(self):
+    def test_applies_exif_orientation_and_equivalent_focal_length(self):
         raw = io.BytesIO()
         exif = Image.Exif()
         exif[274] = 6
+        exif[ExifTags.IFD.Exif] = {ExifTags.Base.FocalLengthIn35mmFilm: 50}
         Image.new("RGB", (15, 7)).save(raw, format="JPEG", exif=exif)
-        self.assertEqual(read_photo(raw.getvalue()).size, (7, 15))
+        image = read_photo(raw.getvalue())
+        self.assertEqual(image.size, (7, 15))
+        meta, _ = build_scene(image, np.ones((4, 4), np.float32), "abc")
+        self.assertAlmostEqual(meta["camera"]["fx"], 50 * math.hypot(7, 15) / math.hypot(36, 24))
+        self.assertEqual(meta["provenance"]["cameraIntrinsics"], "exif-35mm-equivalent")
+        self.assertEqual(photo_focal_length(Image.new("RGBA", (7, 15)))[1], "assumed-64-degree-long-axis")
 
     def test_failed_manifest_publication_restores_previous_body(self):
         with tempfile.TemporaryDirectory() as output:

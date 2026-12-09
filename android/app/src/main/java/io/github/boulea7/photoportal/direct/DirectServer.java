@@ -47,6 +47,7 @@ final class DirectServer implements AutoCloseable {
     private int totalAttempts;
     private long attemptWindow;
     private DirectRoom room;
+    private DirectRoom invitation;
     private volatile boolean closed;
 
     DirectServer(InetAddress address, int port, DirectAssets assets, DirectAssets.Generator generator) throws IOException {
@@ -277,14 +278,61 @@ final class DirectServer implements AutoCloseable {
         return Reply.json(201, room.grant(origin()));
     }
 
+    // A phone can verify and upload immediately after accepting. Its grant must never expose the previous room.
+    JSONObject invitePhone() throws Failure { return createInvitation(null); }
+
+    JSONObject prepareImport(String mime, byte[] image) throws Failure {
+        if (image.length > DirectAssets.PHOTO_LIMIT) throw new Failure(413, "image_too_large");
+        return createInvitation(new DirectPhoto(image, mime));
+    }
+
+    private synchronized JSONObject createInvitation(DirectPhoto imported) throws Failure {
+        if (closed) throw new Failure(503, "server_stopped");
+        if (invitation != null) invitation.close();
+        invitation = new DirectRoom(assets, generator, worker, lifetimeMs);
+        if (imported != null) invitation.stage(invitation.beginUpload(), imported);
+        return invitation.grant(origin());
+    }
+
+    synchronized boolean finishInvitation(String id, boolean accepted) {
+        expire();
+        if (invitation == null || !invitation.id.equals(id)) return false;
+        if (accepted) {
+            if (room != null) room.close();
+            room = invitation;
+        } else {
+            invitation.close();
+        }
+        invitation = null;
+        return true;
+    }
+
+    synchronized void retireRoom(String id) {
+        if (room != null && room.id.equals(id)) { room.close(); room = null; }
+    }
+
+    JSONObject stagePhonePhoto(String id, String mime, byte[] image) throws Failure {
+        DirectRoom destination;
+        synchronized (this) {
+            // Only an approved room may receive a pulled selection. An old worker cannot cross into a new pairing.
+            destination = current(id);
+            if (room != destination) throw new Failure(403, "invitation_not_approved");
+        }
+        if (image.length > DirectAssets.PHOTO_LIMIT) throw new Failure(413, "image_too_large");
+        long version = destination.beginUpload();
+        return destination.stage(version, new DirectPhoto(image, mime));
+    }
+
     private synchronized DirectRoom current(String id) throws Failure {
         expire();
+        if (invitation != null && invitation.id.equals(id)) return invitation;
         if (room == null || (id != null && !id.equals(room.id))) throw new Failure(404, "session_not_found");
         return room;
     }
 
     private synchronized void expire() {
         if (room != null && !room.alive()) { room.close(); room = null; }
+        if (invitation != null && !invitation.alive()) { invitation.close(); invitation = null; }
     }
 
     private synchronized void limitPairing(InetAddress peer) throws Failure {
@@ -304,6 +352,7 @@ final class DirectServer implements AutoCloseable {
         if (closed) return;
         closed = true;
         if (room != null) { room.close(); room = null; }
+        if (invitation != null) { invitation.close(); invitation = null; }
         try { listener.close(); } catch (IOException ignored) {}
         for (Socket socket : live) closeSocket(socket);
         requests.shutdownNow();

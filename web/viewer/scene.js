@@ -4,6 +4,7 @@ const duration = (start, length, now) => clamp((now - start) / length, 0, 1);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const holdDelay = 900;
 const holdDuration = 1250;
+const revealDuration = 1800;
 const holdCompression = age => reduced.matches ? Number(age >= holdDelay) : smooth(duration(holdDelay, holdDuration, age));
 
 export class SpatialScene {
@@ -152,7 +153,7 @@ export class SpatialScene {
       this.releasedCompression = this.phase === 'lifted' && phase === 'placed' && !immediate
         ? holdCompression(now - this.changed) : 0;
       this.phase = phase;
-      this.changed = now - (immediate ? 1800 : 0);
+      this.changed = now - (immediate ? revealDuration : 0);
       this.restoredPlacement = immediate && phase === 'placed';
       this.stopTour();
       this.delayedReveal = null;
@@ -228,10 +229,10 @@ export class SpatialScene {
       compression = holdCompression(age);
       animating = age < holdDelay + (reduced.matches ? 0 : holdDuration);
     } else if (this.phase === 'placed') {
-      const t = reduced.matches ? 1 : duration(this.changed, 1680, now);
+      const t = reduced.matches ? 1 : duration(this.changed, revealDuration, now);
       gather = 1 - smooth(Math.min(1, t * 3.7));
       reveal = t;
-      if (this.delayedReveal && !reduced.matches) reveal = Math.min(reveal, duration(this.delayedReveal, 1580, now));
+      if (this.delayedReveal && !reduced.matches) reveal = Math.min(reveal, duration(this.delayedReveal, revealDuration, now));
       if (this.releasedCompression && !reduced.matches) {
         // Carry the visible fingertip particle into the first instants of the depth reveal.
         compression = this.releasedCompression * (1 - smooth(duration(this.changed, 330, now)));

@@ -11,7 +11,6 @@ struct Features {
     bool gaze = false;
     bool picoController = false;
     bool ultraController = false;
-    bool passthrough = false;
 };
 
 class Input {

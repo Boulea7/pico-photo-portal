@@ -16,7 +16,7 @@ public:
     void createContext(XrInstance instance, XrSystemId system);
     XrGraphicsBindingOpenGLESAndroidKHR binding() const;
     void createEyes(XrInstance instance, XrSystemId system, XrSession session);
-    bool drawEye(size_t index, const XrView& view, bool transparent, SceneRenderer& renderer,
+    bool drawEye(size_t index, const XrView& view, SceneRenderer& renderer,
                  EnvironmentDepth* environment, XrCompositionLayerProjectionView& layer);
     void releaseEyes();
 

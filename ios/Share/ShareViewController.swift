@@ -47,9 +47,22 @@ final class ShareViewController: UIViewController {
                 let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
                 let attachments = items.flatMap { $0.attachments ?? [] }
                 guard attachments.count == 1, let provider = attachments.first else { throw PortalError.image }
-                let catalog = (try? await Relay.catalog(pairing)) ?? []
-                let photo = try await PhotoPreparation.prepare(provider: provider, knownDigests: Set(catalog.map(\.sha256)))
+                let known: Set<String>
+                if let pull = pairing.pull {
+                    guard pull.active else { throw PortalError.expired }
+                    known = pull.samples
+                } else { known = Set(((try? await Relay.catalog(pairing)) ?? []).map(\.sha256)) }
+                let photo = try await PhotoPreparation.prepare(provider: provider, knownDigests: known)
                 try Task.checkCancellation()
+                guard try PairingStore.load() == pairing else { throw PortalError.expired }
+                if pairing.pull != nil {
+                    _ = try SharedPhoto.save(photo, for: pairing)
+                    spinner.stopAnimating()
+                    detail.text = "已选好这张照片。请返回「拾景」保持打开，等头显确认收到。"
+                    close.setTitle("完成", for: .normal)
+                    close.isHidden = false
+                    return
+                }
                 _ = try await Relay.stage(photo, pairing: pairing)
                 spinner.stopAnimating()
                 detail.text = "照片已就位，可在头显中捏起。"
