@@ -274,7 +274,13 @@ public final class PortalXrActivity extends NativeActivity {
     }
 
     public void onSpatialCameraFallback(String message) {
+        if (opticalAttempt != 0)
+            OpticalCameraRoute.transfer(this, getIntent().getIntExtra(LibraryXrWindow.EXTRA, 0));
         returnXrError(message, true);
+    }
+
+    public void onNativeCameraSupport(boolean available) {
+        OpticalCameraRoute.observed(this, available);
     }
 
     private void returnXrError(String message, boolean spatialCamera) {

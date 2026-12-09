@@ -64,7 +64,6 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     private var xrRequest = restore?.getInt("xrRequest") ?: 0
     private var legacyXrResult = restore?.getBoolean("entering") == true && !restore.containsKey("xrRequest")
     private var opticalPickup = restore?.getBoolean("opticalPickup") ?: false
-    private var useWindowCapture = restore?.getBoolean("useWindowCapture") ?: false
     private var pendingCameraPickup = restore?.getBoolean("pendingCameraPickup") ?: false
     var cameraSettingsNeeded by mutableStateOf(restore?.getBoolean("cameraSettingsNeeded") ?: false)
         private set
@@ -83,17 +82,19 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         if (request != xrRequest) return true
         xrRequest = 0
         if (!completed) { opticalPickup = false; return true }
-        finishSpace(data)
+        finishSpace(data, request)
         return true
     }
 
-    private fun finishSpace(data: Intent?) {
+    private fun finishSpace(data: Intent?, request: Int = 0) {
         val detail = data?.getStringExtra("xrError")
         if (detail != null) {
             if (opticalPickup && data.getBooleanExtra("spatialMlFallback", false) &&
                 app.spatialWindowReady && permissions.cameraGranted()) {
-                useWindowCapture = true
-                show(LibraryPage.WindowCapture)
+                if (request == 0) show(LibraryPage.WindowCapture) else {
+                    OpticalCameraRoute.transfer(app, request)
+                    panelVisible()
+                }
             } else if (opticalPickup || data.getBooleanExtra("opticalCapture", false)) {
                 opticalFallback(detail)
             } else {
@@ -135,7 +136,6 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
                 putString("page", page.name)
                 putInt("xrRequest", xrRequest)
                 putBoolean("opticalPickup", opticalPickup)
-                putBoolean("useWindowCapture", useWindowCapture)
                 putBoolean("pendingCameraPickup", pendingCameraPickup)
                 putBoolean("cameraSettingsNeeded", cameraSettingsNeeded)
                 putLong("processStart", Process.getStartElapsedRealtime())
@@ -173,7 +173,14 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
             if (activity.hasWindowFocus() && !activity.isFinishing && !activity.isDestroyed) {
                 permissions.onPanelVisible()
                 refresh()
-                if (pendingCameraPickup && permissions.cameraGranted()) pickVisiblePhoto()
+                if (started && !entering && page != LibraryPage.WindowCapture && OpticalCameraRoute.pending(app)) {
+                    if (app.spatialWindowReady && permissions.cameraGranted()) {
+                        show(LibraryPage.WindowCapture)
+                    } else {
+                        OpticalCameraRoute.clear(app)
+                        cameraSettingsFallback()
+                    }
+                } else if (pendingCameraPickup && permissions.cameraGranted()) pickVisiblePhoto()
             }
         }
     }
@@ -192,7 +199,12 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
 
     fun launcherRecall(intent: Intent?) {
         if (intent?.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return
+        if (OpticalCameraRoute.pending(app)) {
+            panelVisible()
+            return
+        }
         if (LibraryXrWindow.recall(activity)) {
+            OpticalCameraRoute.clear(app)
             legacyXrResult = false
             xrRequest = 0
             opticalPickup = false
@@ -240,7 +252,10 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
     })
 
     fun show(next: LibraryPage) {
-        if (page == LibraryPage.WindowCapture && next != page) windowPickup.clear()
+        if (page == LibraryPage.WindowCapture && next != page) {
+            windowPickup.clear()
+            OpticalCameraRoute.clear(app)
+        }
         pendingCameraPickup = false
         cameraSettingsNeeded = false
         if (next == LibraryPage.Connection && page in setOf(LibraryPage.More, LibraryPage.Phones)) connectionParent = page
@@ -295,7 +310,15 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
             return
         }
         pendingCameraPickup = false
-        if (useWindowCapture) show(LibraryPage.WindowCapture) else launchSpace(align = false, optical = true)
+        if (OpticalCameraRoute.nativeSupport(app) == true) launchSpace(align = false, optical = true)
+        else show(LibraryPage.WindowCapture)
+    }
+
+    fun canTryNativeCamera() = OpticalCameraRoute.nativeSupport(app) != false
+
+    fun tryNativeCamera() {
+        if (!entering && canTakeWindowPhoto() && windowPickup.failed && canTryNativeCamera())
+            launchSpace(align = false, optical = true)
     }
 
     private fun cameraSettingsFallback() {
@@ -308,7 +331,7 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         permissions.openSettings()
     }
 
-    private fun canTakeWindowPhoto() = page == LibraryPage.WindowCapture && started &&
+    private fun canTakeWindowPhoto() = page == LibraryPage.WindowCapture && started && !entering &&
         !activity.isFinishing && !activity.isDestroyed && activity.hasWindowFocus() &&
         app.spatialWindowReady && permissions.cameraGranted()
 
@@ -325,12 +348,14 @@ internal class PhotoLibraryHost(private val activity: ComponentActivity, saved: 
         xrRequest = request
         opticalPickup = optical
         show(LibraryPage.Home)
+        if (optical) OpticalCameraRoute.arm(app, request) else OpticalCameraRoute.clear(app)
         val intent = Intent(activity, PortalXrActivity::class.java).putExtra("align", align).putExtra(LibraryXrWindow.EXTRA, request)
         if (optical) intent.putExtra("opticalCapture", true)
         try {
             activity.startActivityForResult(intent, request)
         } catch (_: ActivityNotFoundException) {
             LibraryXrWindow.returned(request)
+            OpticalCameraRoute.clear(app, request)
             xrRequest = 0
             opticalPickup = false
             if (optical) opticalFallback("未找到空间查看器。") else error = "未找到空间查看器。"

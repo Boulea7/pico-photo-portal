@@ -9,7 +9,7 @@ On PICO Space Pro, pinch a scene out of a photo and place it in your room. The a
 ## Pick up a photo from a screen
 
 Open a photo in your phone’s gallery or on a monitor. Install the [APK](https://github.com/Boulea7/pico-photo-portal/releases/latest/download/PhotoPortal.apk) on PICO, select **拾取眼前照片** and allow camera access. In the immersive view, pinch near the photo’s edge, then release and pinch again to confirm. If **窗口取景** opens, select **两秒后取景** (capture in two seconds), face the photo and confirm the crop. [Steps for both modes](docs/demo.md#拾取眼前照片)
-The headset reconstructs the confirmed image offline. Glare and obscured edges affect clarity. The B3110 recorded the mixed-reality view. A crop of a user’s physical screen still awaits verification.
+The headset reconstructs the confirmed image offline. Glare and obscured edges affect clarity. On B3110, v0.1.2 opened the shared-window camera preview from the home screen with camera access allowed during use. A separate diagnostic confirmed a 768 × 768 color image from that camera path. After sender selection on the home screen and approval in the browser, the headset received a public sample and entered MR. Wearer tests are still pending for cropping a personal phone photo, aligning the three physical frame markers, bare-hand placement and sideways movement.
 
 ## Send the original photo
 

@@ -41,6 +41,7 @@ public:
         gestureMethod_ = method(cls, "onXrGesture", "(JLjava/lang/String;FFF)V");
         errorMethod_ = method(cls, "onXrError", "(Ljava/lang/String;)V");
         spatialCameraMethod_ = method(cls, "onSpatialCameraFallback", "(Ljava/lang/String;)V");
+        cameraSupportMethod_ = method(cls, "onNativeCameraSupport", "(Z)V");
         hintMethod_ = method(cls, "onAlignmentHint", "(Ljava/lang/String;)V");
         depthPermissionMethod_ = method(cls, "canUseEnvironmentDepth", "()Z");
         depthStatusMethod_ = method(cls, "onEnvironmentDepthStatus", "(Ljava/lang/String;)V");
@@ -74,6 +75,10 @@ public:
 
     void error(const char* message) { sendText(errorMethod_, message); }
     void openSpatialCamera(const char* message) { sendText(spatialCameraMethod_, message); }
+    void cameraSupport(bool available) {
+        if (cameraSupportMethod_) env_->CallVoidMethod(activity_->clazz, cameraSupportMethod_, jboolean(available));
+        clearException();
+    }
 
     int64_t opticalAttempt() {
         const jlong attempt = opticalAttempt_ ? env_->CallLongMethod(activity_->clazz, opticalAttempt_) : 0;
@@ -149,7 +154,7 @@ private:
     ANativeActivity* activity_;
     JNIEnv* env_ = nullptr;
     jmethodID gestureMethod_ = nullptr, hintMethod_ = nullptr, errorMethod_ = nullptr;
-    jmethodID spatialCameraMethod_ = nullptr;
+    jmethodID spatialCameraMethod_ = nullptr, cameraSupportMethod_ = nullptr;
     jmethodID depthPermissionMethod_ = nullptr, depthStatusMethod_ = nullptr;
     jmethodID opticalAttempt_ = nullptr, cameraGrant_ = nullptr, opticalReady_ = nullptr, opticalPhoto_ = nullptr;
     std::string lastDepthStatus_;
@@ -189,7 +194,7 @@ public:
         if (instance_) xrDestroyInstance(instance_);
     }
 
-    void createInstance(ANativeActivity* activity) {
+    void createInstance(ANativeActivity* activity, ActivityCallbacks& callbacks) {
         auto initialize = resolve<PFN_xrInitializeLoaderKHR>(XR_NULL_HANDLE, "xrInitializeLoaderKHR");
         if (!initialize) throw std::runtime_error("The Android OpenXR loader cannot initialize");
         XrLoaderInitInfoAndroidKHR loader{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
@@ -253,6 +258,7 @@ public:
         info.enabledExtensionNames = extensions.data();
         check(xrCreateInstance(&info, &instance_), "xrCreateInstance");
         screenCamera_.configure(instance_,supportsCamera_);
+        callbacks.cameraSupport(screenCamera_.available());
         __android_log_print(ANDROID_LOG_INFO,logTag,"Screen capture extensions: camera=%d future=%d",cameraImage,future);
         XrInstanceProperties properties{XR_TYPE_INSTANCE_PROPERTIES};
         if (XR_SUCCEEDED(xrGetInstanceProperties(instance_, &properties)))
@@ -753,7 +759,7 @@ void run(android_app* app) {
                 throw std::runtime_error("等待头显启动双目透视画面超时，请戴好头显后重试。");
             if (!runtime && foreground && Clock::now() >= nextSystemCheck) {
                 runtime = std::make_unique<Runtime>();
-                runtime->createInstance(app->activity);
+                runtime->createInstance(app->activity, callbacks);
             }
             if (!runtime) continue;
             if (!runtime->hasSession() && foreground && Clock::now() >= nextSystemCheck) {

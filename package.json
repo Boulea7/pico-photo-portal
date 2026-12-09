@@ -1,6 +1,6 @@
 {
   "name": "pico-photo-portal",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Pick up a phone photo and place its 3D scene in your room.",

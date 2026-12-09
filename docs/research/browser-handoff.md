@@ -4,7 +4,7 @@
 
 ## 默认入口 `/nearby/`，手机免安装、免输配对码
 
-1. 在 Mac 的仓库根目录运行 `npm start`，让 Mac、手机和头显接入可互访的网络。默认端口为 `8787`。用 `scutil --get LocalHostName` 核对 Mac 当前的 Bonjour 主机名。例如输出 `studio` 时，在手机浏览器打开 `http://studio.local:8787/nearby/`，把它加到书签。Mac 遇到重名时可能在名称末尾加数字。[中继启动和 Bonjour 广播](../../server/network.mjs) · [Apple 的本地主机名说明](https://support.apple.com/guide/mac-help/mchlp2322/mac)
+1. 让 Mac、手机和头显接入可互访的网络。Mac 已运行中继时沿用它的端口，本次现场为 `8791`。新部署可在仓库根目录运行 `npm start`，默认端口为 `8787`。用 `scutil --get LocalHostName` 核对 Mac 当前的 Bonjour 主机名。例如主机名是 `studio`、现场端口是 `8791` 时，在手机浏览器打开 `http://studio.local:8791/nearby/`，把它加到书签。Mac 遇到重名时可能在名称末尾加数字。[中继端口](../../server/index.mjs) · [Bonjour 广播](../../server/network.mjs) · [Apple 的本地主机名说明](https://support.apple.com/guide/mac-help/mchlp2322/mac)
 2. 保持网页在前台，记住页面显示的手机名称。PICO 点「从手机发送原图 → 连接手机」，在「选择手机」点同名项。Mac 为这个标签发布 `_pp-phone._tcp`，也在固定中继端口的目录中提供该网页手机。头显可以沿中继端口邀请和取图。手机显示请求方，点「允许连接」。如果已经选好照片，按钮会显示「允许并发送这张照片」。[头显连接面板](../../android/app/src/main/kotlin/io/github/boulea7/photoportal/PhoneConnectionPanel.kt) · [网页手机目录](../../android/app/src/main/java/io/github/boulea7/photoportal/BrowserPhoneDirectory.java) · [逐标签发现、邀请与回执](../../server/nearby.mjs)
 3. 也可以连接后再点「选择并发送照片」。系统选图后，手机将照片送至 Mac，头显主动取图并确认相应的照片版本，网页才显示「头显已接收」并打开带有三个编号角标的原图。此时在头显点「对齐并拾取」，依次捏合 1 左上、2 右上、3 右下。手机可换图，或点「停止共享」结束。[网页操作与回执](../../web/nearby/nearby.js)
 
@@ -43,7 +43,7 @@ B 站 91 秒的 iPhone / Windows 演示在简介中逐步说明「两端先开�
 
 ## 实体头显、模拟器与回环实测
 
-**桌面浏览器 → 实体 B3110。** 同网另一台 Mac 和 B3110 都用中继的 Bonjour 主机名打开 `/nearby/` 并收到 HTTP 200。Ego 的真实文件选择器选取 `room.webp`，网页实际发送 1,600 × 900、164,839 字节的 JPEG。头显通过实体局域网邀请测试名称，操作人员在网页点击「允许并发送这张照片」，头显取回的 JPEG 与网页发送字节的 SHA-256 一致，端侧重建出 119,399 个高斯。从邀请到就绪单次 15.033 秒，包含人工确认。固定端口目录的后续真机复测中，网页手机直接收到 B3110 的取图回执并打开原图。此次发送端均为桌面浏览器。[实体验证记录](../verification.md#附近发现收件与重建) · [中继目录与照片回执](../../server/nearby.mjs)
+**桌面浏览器 → 实体 B3110。** 同网另一台 Mac 和 B3110 都用中继的 Bonjour 主机名打开 `/nearby/` 并收到 HTTP 200。Ego 的真实文件选择器选取 `room.webp`，网页实际发送 1,600 × 900、164,839 字节的 JPEG。头显通过实体局域网邀请测试名称，操作人员在网页点击「允许并发送这张照片」，头显取回的 JPEG 与网页发送字节的 SHA-256 一致，端侧重建出 119,399 个高斯。从邀请到就绪单次 15.033 秒，包含人工确认。02:27 再次通过现场 `8791` 端口测试，实体头显在首页直接点选网页显示的随机名称。网页收到 B3110 邀请并点击「允许并发送这张照片」，得到「头显已接收」回执，自动打开原图。头显点「对齐并拾取」后进入了系统录屏记录的标定界面。网页停止共享后，该名称从中继名录退出。此次发送端均为桌面浏览器。[实体验证记录](../verification.md#附近发现收件与重建) · [中继目录与照片回执](../../server/nearby.mjs)
 
 **默认 `/nearby/`。** 在 390 × 844 的真实 Ego 浏览器页面上，macOS mDNSResponder 使用仅限本机的 Bonjour 注册并按实例名解析成功。模拟头显通过 HTTP 邀请，网页在已有选片时允许并发送，也可先允许连接再从系统文件输入选图。横向 WebP 和透明竖 PNG 的发送、取回与入库字节 SHA-256 均一致。对应版本的 ACK 到达后打开原图，换图前三角位置不变。测试还核对了未变化照片的 HTTP 304 与断开后旧凭证失效。[附近网页端到端测试](../../tests/e2e/nearby-browser.mjs) · [中继协议检查](../../server/nearby.test.mjs)
 

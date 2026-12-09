@@ -39,6 +39,8 @@ internal class WindowPhotoPickup(
         private set
     var busy by mutableStateOf(false)
         private set
+    var failed by mutableStateOf(false)
+        private set
     var note by mutableStateOf("")
         private set
 
@@ -47,6 +49,7 @@ internal class WindowPhotoPickup(
         job?.cancel()
         job = null
         busy = false
+        failed = false
         note = ""
         original = null
         preview = null
@@ -78,7 +81,7 @@ internal class WindowPhotoPickup(
                     note = "请核对取样范围。可调整照片四角，去掉边框和周围画面。"
                 }
             } catch (_: TimeoutCancellationException) {
-                if (shot == version) note = "${stage}超时。请重试，或从手机选图。"
+                if (shot == version) { failed = true; note = "${stage}超时。请重试，或从手机选图。" }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: SecurityException) { if (shot == version) note = "取景已中止。请检查头显窗口和相机授权。" }
             catch (missing: LinkageError) { if (shot == version) unavailable("此系统缺少窗口取景服务", missing) }
@@ -88,6 +91,7 @@ internal class WindowPhotoPickup(
     }
 
     private fun unavailable(reason: String, cause: Throwable) {
+        failed = true
         Log.i("PhotoPortal", "SpatialML: $reason (${cause.javaClass.simpleName})")
         note = "${reason}。可重新取景，或从手机选图。"
     }

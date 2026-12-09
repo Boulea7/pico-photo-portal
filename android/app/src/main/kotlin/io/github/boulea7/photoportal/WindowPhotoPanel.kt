@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Action("两秒后取景", pickup::take, Glyph.Capture, enabled = !pickup.busy, outline = true)
                 Action("从手机选图", { host.showPhones(help = true) })
+                if (pickup.failed && host.canTryNativeCamera())
+                    Action("试用原生空间取景", host::tryNativeCamera)
             }
         }
         return

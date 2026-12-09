@@ -51,7 +51,7 @@ import java.io.IOException
 @Composable internal fun PhotoLibraryPanel(host: PhotoLibraryHost, spatial: Boolean) {
     val state = host.state
     val tint = if (spatial) Color(0xAEEFF3F4) else Color(0xFFE8EEF0)
-    LaunchedEffect(host) {
+    LaunchedEffect(host, host.entering) {
         withFrameNanos { }
         host.panelVisible()
     }
