@@ -36,7 +36,7 @@ npm test
 npm run check:samples
 ```
 
-`npm test` 用本机临时中继测试网页邀请与同意、选片回执、配对、上传、断线重连和重建任务的状态变化。`check:samples` 核对随附原图和点云的 SHA-256、点数、坐标、尺度与旋转。处理任意新照片时的推理速度需要用对应的重建引擎测量。[附近网页测试](server/nearby.test.mjs) · [中继测试](server/relay.test.mjs) · [样片检查内容](tests/check_release.py)
+`npm test` 包含 Mac 单图发送测试，并用本机临时中继测试网页邀请与同意、选片回执、配对、上传、断线重连和重建任务的状态变化。`check:samples` 核对随附原图和点云的 SHA-256、点数、坐标、尺度与旋转。处理任意新照片时的推理速度需要用对应的重建引擎测量。[附近网页测试](server/nearby.test.mjs) · [中继测试](server/relay.test.mjs) · [样片检查内容](tests/check_release.py)
 
 ### Android 构建与 APK 核对
 
@@ -70,6 +70,10 @@ python3 tests/check_release.py --apk android/app/build/outputs/apk/debug/app-deb
 python3 tests/screen-photo/run.py --synthetic-only
 depth_scene/.venv/bin/python tests/screen-photo/run.py --sanitize
 ```
+
+### 手机网页的图片核对
+
+修改[图片处理](web/phone/photos.js)时，分别选一张仓库样片、一张带定位信息的普通 JPEG 和一张需要旋转的照片。样片比对原文件，普通 JPEG 核对方向和分辨率，并确认定位信息已移除，转码图片检查显示方向和最长边是否在 3,072 像素以内。核对传输完整性时，比对网页实际发出的文件与头显收到的文件。PR 只记录比较结果，避免附上私人照片或定位信息。
 
 ## 提交时说明验证范围
 
